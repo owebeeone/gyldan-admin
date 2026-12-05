@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gyldan-admin"
+version = "0.0.0a1"
+description = "Gyldan Workbench: a local administration and diagnostic tool for Gyldan databases"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "gyldan==0.0.0a13",
+    "grip-pyrolyze==0.1.0rc1",
+    "grip-core-py==0.1.0rc1",
+    "pyrolyze-qt6==0.1.0rc1",
+    "pyrolyze==0.1.0rc3",
+]
+
+[project.scripts]
+gyldan-admin = "gyldan_admin.main:main"
+gyldan-admin-sample = "gyldan_admin.data.sample:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gyldan_admin"]

@@ -1,0 +1,229 @@
+"""End-to-end checks of the desktop against a real Shared catalog.
+
+One desktop is built for the module: the grip runtime and the Gyldan worker are
+process-wide, as they are in the application.
+"""
+
+import json
+import sys
+import time
+
+import pytest
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QTableView
+
+import gyldan_admin  # noqa: F401 - installs the compiler import hook
+from gyldan_admin.data import sample
+
+
+def pump(app, condition, timeout=15.0, message="condition"):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if condition():
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"timed out waiting for {message}")
+
+
+@pytest.fixture(scope="module")
+def bench(tmp_path_factory):
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    root = tmp_path_factory.mktemp("bench")
+    catalog = root / "catalog"
+    sample.create_sample(catalog)
+    from gyldan_admin import main, runtime as rt
+    from gyldan_admin.data.grips import SCHEMA
+
+    state = root / "desktop.json"
+    desktop = main.build(state, str(catalog))
+    desktop.show()
+    pump(app, lambda: rt.ui_ctx().get(SCHEMA).state == "live", message="live schema")
+    yield app, desktop, catalog, state
+    desktop.close()
+    rt.shutdown()
+
+
+def tabs(desktop, tool_id):
+    return [tab for tab in desktop._tabs.values() if tab.record.tool_id == tool_id]
+
+
+def rows_of(tab):
+    from gyldan_admin.data.grips import ROWS
+    from gyldan_admin.runtime import UiCtx
+
+    return UiCtx(tab.context).get(ROWS)
+
+
+def commit(catalog, change):
+    import gyldan_shared as shared
+
+    info = shared.Catalog(catalog).databases()[0]
+    session = shared.Catalog(catalog).open(database_id=info.database_id)
+    try:
+        handle = session.get_handle("main")
+        with handle.transaction():
+            change(handle)
+    finally:
+        session.close()
+
+
+def test_schema_lists_the_sample_concepts(bench):
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import SCHEMA, TARGET
+
+    schema = rt.ui_ctx().get(SCHEMA)
+    assert {"Book", "Borrower", "Copy", "Loan"} <= {concept.name for concept in schema.concepts}
+    loan = schema.concept("Loan")
+    assert loan.prop("borrower").target == "Borrower" and loan.prop("status").required
+    assert schema.concept("Borrower").prop("contacts").shape == "map"
+    assert rt.ui_ctx().get(TARGET).name == "library"
+
+
+def test_instances_follow_external_commits_and_stop(bench):
+    from gyldan_core import PropertyType as T
+    from gyldan_core import PropertyValue as V
+
+    from gyldan_admin.plugin_api import ToolLink
+
+    app, desktop, catalog, _state = bench
+    desktop.open_tool(ToolLink("instances", {"concept": "Loan"}))
+    desktop.open_tool(ToolLink("instances", {"concept": "Loan"}))
+    (tab,) = tabs(desktop, "instances")  # an equal link reuses the tab
+    pump(app, lambda: rows_of(tab).state == "live", message="live loans")
+    first = rows_of(tab)
+    assert len(first.rows) == 7 and first.last_change.startswith("snapshot")
+    assert any(row.cells["borrower"].kind == "empty-ref" for row in first.rows)
+    assert any("returned_day" not in row.cells for row in first.rows)  # absent: no value stored
+    target = next(row for row in first.rows if row.cells["status"].text == "open")
+    assert target.cells["borrower"].kind == "ref" and " " in target.cells["borrower"].text  # shown by label
+
+    commit(catalog, lambda handle: handle.get_instance(target.uuid).set_property("status", V("returned", T.STRING)))
+    pump(app, lambda: rows_of(tab).deltas > first.deltas, message="the update delta")
+    updated = rows_of(tab)
+    assert updated.version != first.version and updated.touched == {target.uuid}
+    assert next(row for row in updated.rows if row.uuid == target.uuid).cells["status"].text == "returned"
+    model = tab.widget.findChild(QTableView, "rows-table").model()
+    assert model.rowCount() == 7
+
+    tab.taps[0].stop()
+    pump(app, lambda: rows_of(tab).state == "stopped", message="stopped")
+    commit(catalog, lambda handle: handle.get_instance(target.uuid).set_property("status", V("open", T.STRING)))
+    time.sleep(1.0)
+    app.processEvents()
+    assert rows_of(tab).version == updated.version  # late frames from a retired subscription are dropped
+    tab.taps[0].resume()
+    pump(app, lambda: rows_of(tab).state == "live" and rows_of(tab).version != updated.version, message="resume")
+
+
+def test_inspector_stays_pinned_and_follows_references(bench):
+    from gyldan_core import PropertyType as T
+    from gyldan_core import PropertyValue as V
+
+    from gyldan_admin.data.grips import INSPECTION
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, catalog, _state = bench
+    (table_tab,) = tabs(desktop, "instances")
+    shown = rows_of(table_tab)
+    row = next(item for item in shown.rows if item.cells["borrower"].kind == "ref")
+    desktop.open_tool(ToolLink("inspector", {"uuid": row.uuid}, {"version": shown.raw_version}))
+    (tab,) = tabs(desktop, "inspector")
+    inspection = lambda: UiCtx(tab.context).get(INSPECTION)  # noqa: E731
+    pump(app, lambda: inspection().state == "ready", message="inspection")
+    pinned = inspection()
+    assert pinned.concept == "Loan" and pinned.version == shown.version
+    before = next(field for field in pinned.fields if field.name == "status").cell.text
+
+    commit(catalog, lambda handle: handle.get_instance(row.uuid).set_property("status", V("lost", T.STRING)))
+    pump(app, lambda: rows_of(table_tab).version != shown.version, message="table advance")
+    borrower = next(field for field in inspection().fields if field.name == "borrower")
+    tab.taps[0].follow(borrower.cell.ref)
+    pump(app, lambda: inspection().concept == "Borrower", message="reference hop")
+    hop = inspection()
+    assert hop.version == pinned.version and hop.trail == ((row.uuid, pinned.label),)
+    contacts = next(field for field in hop.fields if field.name == "contacts")
+    assert contacts.keyed and {entry.key for entry in contacts.entries} == {"email", "phone"}
+    tab.taps[0].back()
+    pump(app, lambda: inspection().uuid == row.uuid, message="back")
+    assert next(field for field in inspection().fields if field.name == "status").cell.text == before
+
+    tab.taps[0].latest()
+    pump(app, lambda: inspection().state == "ready" and inspection().version != pinned.version, message="latest")
+    assert next(field for field in inspection().fields if field.name == "status").cell.text == "lost"
+
+    # A kept inspection is evidence: the next object opens beside it.
+    desktop.set_tab_params(tab.record.id, {"keep": True})
+    desktop.open_tool(ToolLink("inspector", {"uuid": borrower.cell.ref}))
+    assert len(tabs(desktop, "inspector")) == 2
+
+
+def test_query_reports_errors_then_runs_once_and_live(bench):
+    from gyldan_admin.data.grips import QUERY_ERROR
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("query", {"concept": "Loan", "filter": "colour = red"}))
+    tab = tabs(desktop, "query")[-1]
+    tap = tab.taps[0]
+    app.processEvents()
+    tap.run("once")
+    assert "no property 'colour'" in UiCtx(tab.context).get(QUERY_ERROR)
+    field = next(item for item in tab.widget.findChildren(QLineEdit) if item.text() == "colour = red")
+    field.setText("due_day >= 0")  # typing reaches the tap through on_textChanged
+    assert desktop._tabs[tab.record.id].record.params["filter"] == "due_day >= 0"
+    tap.set_follow("copy")
+    tap.run("once")
+    pump(app, lambda: rows_of(tab).state == "once", message="run once")
+    once = rows_of(tab)
+    assert {row.concept for row in once.rows} == {"Loan", "Copy"}
+    next(button for button in tab.widget.findChildren(QPushButton) if button.text() == "Watch").click()
+    pump(app, lambda: rows_of(tab).state == "live", message="watch")
+    assert len(rows_of(tab).rows) == len(once.rows)
+
+
+def test_console_evaluates_against_the_target(bench):
+    from gyldan_admin.data.grips import CONSOLE
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("console"))
+    (tab,) = tabs(desktop, "console")
+    field = tab.widget.findChild(QLineEdit, "console-input")
+    field.setText("len(rows('Borrower'))")
+    field.returnPressed.emit()
+    pump(app, lambda: UiCtx(tab.context).get(CONSOLE).rstrip().endswith("\n8"), message="console result")
+    assert field.text() == ""
+
+
+def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
+    import asyncio
+
+    from gyldan_admin.data import service
+
+    app, desktop, _catalog, state = bench
+
+    def watches():
+        return len(asyncio.all_tasks(service.worker._loop))
+
+    pump(app, lambda: watches() == 3, message="schema, instances and query watches")
+    for tab in tabs(desktop, "query") + tabs(desktop, "instances"):
+        desktop.close_tab(tab.record.id)
+    pump(app, lambda: watches() == 1, message="only the schema watch left")
+
+    desktop._save()
+    document = json.loads(state.read_text(encoding="utf-8"))
+    assert [item["tool"] for item in document["tabs"]] == ["catalog", "inspector", "inspector", "console"]
+    assert document["session"]["gyldan"]["database_id"]
+    assert any(item["params"].get("keep") for item in document["tabs"])
+
+
+def test_a_missing_plugin_leaves_a_placeholder_tab(bench):
+    from gyldan_admin.plugin_api import TabRecord
+
+    _app, desktop, _catalog, _state = bench
+    tab = desktop._mount(TabRecord("ghost", "retired-tool", "stage", {}), {})
+    assert tab.tool is None and "retired-tool" in tab.widget.text()
+    desktop.close_tab("ghost")

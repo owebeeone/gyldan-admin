@@ -1,0 +1,144 @@
+#@pyrolyze
+"""Catalog: choose a catalog, a database and a handle, then browse its concepts."""
+
+from __future__ import annotations
+
+from functools import partial
+
+from grip_pyrolyze import use_grip
+from pyrolyze.api import keyed, pyrolyze, use_state
+from PySide6.QtCore import QMargins
+from PySide6.QtCore import Qt as QtCore
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+
+from gyldan_admin.data.grips import CATALOG, CATALOG_CMD, SCHEMA, TARGET
+from gyldan_admin.plugin_api import DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, ToolLink
+from gyldan_admin.widgets.fmt import GROW, GROW_H, GROW_V, call, launch, plural
+
+NO_MARGIN = QMargins(0, 0, 0, 0)
+NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
+
+
+def _pick(pick, cmd) -> None:
+    if callable(pick) and cmd is not None:
+        pick(cmd.open)
+
+
+def _handle_named(cmd, handles, label: str) -> None:
+    for handle in handles:
+        if handle.label == label and cmd is not None:
+            cmd.select_handle("main" if label == "main" else handle.id)
+
+
+@pyrolyze
+def concept_properties(concept) -> None:
+    with Qt.CQWidget(objectName="card"):
+        with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 8, 10, 8), spacing=3):
+            Qt.CQLabel(f"{concept.name} properties", objectName="section")
+            if len(concept.properties) == 0:
+                Qt.CQLabel("No properties defined.", objectName="faint")
+            for prop in keyed(concept.properties, key=lambda prop: prop.name):
+                with Qt.CQWidget():
+                    with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=8):
+                        Qt.CQLabel(prop.name, objectName="key")
+                        Qt.CQLabel("", sizePolicy=GROW_H)
+                        Qt.CQLabel(prop.summary, objectName="muted mono")
+
+
+@pyrolyze
+def catalog_view(env) -> None:
+    ctx = env.ctx
+    catalog = use_grip(CATALOG, ctx)
+    cmd = use_grip(CATALOG_CMD, ctx)
+    target = use_grip(TARGET, ctx)
+    schema = use_grip(SCHEMA, ctx)
+    open_tool = use_grip(DESKTOP_OPEN_TOOL, ctx)
+    pick = use_grip(DESKTOP_PICK_DIRECTORY, ctx)
+    draft, set_draft = use_state(catalog.path)
+    selected, set_selected = use_state("")
+    shown = schema.concept(selected)
+    user_concepts = tuple(concept for concept in schema.concepts if not concept.builtin)
+    builtin_concepts = tuple(concept for concept in schema.concepts if concept.builtin)
+    with Qt.CQScrollArea(widgetResizable=True, objectName="surface", horizontalScrollBarPolicy=NO_BAR):
+        with Qt.CQWidget(objectName="surface"):
+            with Qt.CQVBoxLayout(contentsMargins=QMargins(12, 10, 12, 12), spacing=6):
+                Qt.CQLabel("CATALOG", objectName="section")
+                Qt.CQLineEdit(text=catalog.path, placeholderText="Catalog directory", objectName="mono",
+                              on_textChanged=set_draft, toolTip="A directory holding Gyldan databases")
+                with Qt.CQWidget():
+                    with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=6):
+                        Qt.CQPushButton("Open", objectName="primary", on_clicked=partial(call, cmd, "open", draft))
+                        Qt.CQPushButton("Browse…", on_clicked=partial(_pick, pick, cmd))
+                        Qt.CQPushButton("Refresh", objectName="ghost", on_clicked=partial(call, cmd, "refresh"),
+                                        toolTip="List the directory again")
+                        Qt.CQLabel("", sizePolicy=GROW_H)
+                if catalog.state == "loading":
+                    Qt.CQLabel("Reading the catalog…", objectName="muted")
+                if catalog.message != "":
+                    Qt.CQLabel(catalog.message, objectName="error" if catalog.state == "error" else "muted",
+                               wordWrap=True)
+
+                Qt.CQLabel("DATABASES", objectName="section")
+                if len(catalog.databases) == 0 and catalog.state == "ready":
+                    Qt.CQLabel("None found.", objectName="faint")
+                for database in keyed(catalog.databases, key=lambda database: database.database_id):
+                    Qt.CQPushButton(
+                        f"{database.name}\n{database.database_id[:8]} · {database.root_journal}",
+                        objectName="item", checkable=True,
+                        checked=target is not None and target.database_id == database.database_id,
+                        toolTip=database.database_id,
+                        on_clicked=partial(call, cmd, "select", database.database_id),
+                    )
+                    for problem in keyed(database.problems, key=lambda problem: problem):
+                        Qt.CQLabel(f"▲ {problem}", objectName="warn", wordWrap=True)
+
+                if schema.state == "error":
+                    Qt.CQLabel(schema.message, objectName="error", wordWrap=True)
+                if len(schema.handles) > 1:
+                    Qt.CQLabel("HANDLE", objectName="section")
+                    Qt.CQComboBox(
+                        items=[handle.label for handle in schema.handles],
+                        currentText="main" if target is None or target.handle == "main" else target.handle[:8],
+                        on_currentTextChanged=partial(_handle_named, cmd, schema.handles),
+                    )
+
+                Qt.CQLabel(
+                    f"CONCEPTS · live {schema.version}" if schema.state == "live" else "CONCEPTS",
+                    objectName="section",
+                )
+                if schema.state == "opening":
+                    Qt.CQLabel("Opening…", objectName="muted")
+                if schema.state == "live" and len(user_concepts) == 0:
+                    Qt.CQLabel("This handle defines no concepts yet.", objectName="faint")
+                for concept in keyed(user_concepts, key=lambda concept: concept.id):
+                    with Qt.CQWidget():
+                        with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=4):
+                            Qt.CQPushButton(
+                                f"{concept.name}   ·   {plural(len(concept.properties), 'property').replace('propertys', 'properties')}",
+                                objectName="item", checkable=True, checked=selected == concept.name,
+                                sizePolicy=GROW_H, toolTip="Show this concept's property definitions",
+                                on_clicked=partial(set_selected, "" if selected == concept.name else concept.name),
+                            )
+                            Qt.CQPushButton(
+                                "Watch ▸", objectName="ghost", toolTip=f"Open a live table of {concept.name} instances",
+                                on_clicked=partial(launch, open_tool, ToolLink("instances", {"concept": concept.name})),
+                            )
+                    if shown is not None and shown.id == concept.id:
+                        concept_properties(concept)
+                if len(builtin_concepts) > 0:
+                    Qt.CQLabel("BUILT-IN", objectName="section")
+                for concept in keyed(builtin_concepts, key=lambda concept: concept.id):
+                    with Qt.CQWidget():
+                        with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=4):
+                            Qt.CQPushButton(
+                                concept.name, objectName="item", checkable=True, checked=selected == concept.name,
+                                sizePolicy=GROW_H,
+                                on_clicked=partial(set_selected, "" if selected == concept.name else concept.name),
+                            )
+                            Qt.CQPushButton(
+                                "Watch ▸", objectName="ghost",
+                                on_clicked=partial(launch, open_tool, ToolLink("instances", {"concept": concept.name})),
+                            )
+                    if shown is not None and shown.id == concept.id:
+                        concept_properties(concept)
+                Qt.CQLabel("", sizePolicy=GROW_V)

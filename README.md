@@ -1,0 +1,125 @@
+# gyldan-admin
+
+Gyldan Workbench: a local administration and diagnostic tool for Gyldan
+databases. This is the read-only desktop prototype from the Workbench design
+(`dev-docs/GYLDAN_WORKBENCH_DESIGN.md` in `gyldan-wz`), built with PyRolyze on
+Qt 6 and GRIP taps that run Gyldan live queries.
+
+![Workbench](docs/workbench-dark.png)
+
+## Run it
+
+Python 3.14. Every dependency is a released PyPI package.
+
+```sh
+uv venv --python 3.14 .venv
+uv pip install --python .venv --prerelease=allow -e .
+.venv/Scripts/gyldan-admin-sample sample-data             # create a small library catalog
+.venv/Scripts/gyldan-admin sample-data                    # open the Workbench on it
+.venv/Scripts/gyldan-admin-sample sample-data --simulate  # in another terminal: keep committing
+```
+
+With the simulator running, open **Loan → Watch** in the Catalog panel and the
+table follows each commit. Double-click a row or a reference to inspect it at
+the version the table showed.
+
+`gyldan-admin` keeps its layout in `~/.gyldan-admin/desktop.json`. Use
+`--state FILE` for another file or `--no-state` for none. On ReFS the sample is
+created with best-effort directory durability and says so.
+
+Tests: `uv pip install --python .venv pytest` then `.venv/Scripts/python -m pytest tests`.
+
+## What it does
+
+| Tool | Area | What it shows |
+| --- | --- | --- |
+| Catalog | explorer | Catalog directory, databases with discovery problems, handles, and the concepts and property definitions of the selected handle, watched live. |
+| Instances | stage | Every instance of a concept as a live query. Rows update in place by UUID; the header shows the committed version of the applied rows. |
+| Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
+| Inspector | detail | One object with typed values, keyed entries, and absent, explicit-null and targetless references kept apart. Every reference hop reads the same pinned version. **Keep** holds it as evidence. |
+| Console | pulse | A Python REPL with a read-only handle on the target. |
+
+All sessions are read-only. The transaction editor (Preview, Commit, Rollback)
+is the design's second prototype and is not built.
+
+## Architecture
+
+The plugin architecture follows the Gryth contract used by the React apps
+(`gryth-ui/dev-docs/GrythPluginContract.md`): a plugin is data plus grips.
+
+```
+gyldan_admin/
+  runtime.py      the one grip registry and Grok, the Qt-thread bridge, PyRolyze root mounting
+  plugin_api.py   ToolDef, AdminPlugin, the plugin registry grip, shell intent grips
+  shell/          the window manager: areas, tabs, per-tab contexts, the desktop document, themes
+  chrome.py       header, tool rail, status strip, welcome page (composition-level surfaces)
+  data/           the only code that talks to Gyldan: worker, display model, grips, taps, sample
+  widgets/        the native results table and the shared results panel
+  plugins/        catalog, query, instances, inspector, console
+  main.py         composition root
+```
+
+- **A plugin is one grip in a registry map.** Its module calls `add_entry` with
+  an `AdminPlugin` of `ToolDef`s. The shell never imports a plugin: the rail,
+  docking and tab titles come from that data. `plugins/__init__.py` is the
+  explicit list of what ships.
+- **A tab is a context.** Opening a tool creates a grip context for the tab and
+  registers the taps from `ToolDef.tab_taps` on it. The context lives as long
+  as the tab record. Closing the tab unregisters the taps, which stops their
+  watches and drops their sessions and fixed views.
+- **Plugins talk through grips only.** Shell intents (`DESKTOP_OPEN_TOOL`,
+  `DESKTOP_SET_TAB_PARAMS`, …) and data commands (`ROWS_CMD`, `INSPECTION_CMD`,
+  …) are function or handle values published as grips. Tool views resolve
+  grips and never import a tap.
+- **The desktop document is the only persisted state.** It holds serializable
+  references: tabs with their params, area sizes, theme, and the catalog and
+  target. Taps, contexts and widgets are rebuilt from it. A tab whose plugin is
+  missing restores as a placeholder.
+- **Taps turn live queries into values.** `LiveSelectionTap` runs
+  `graph.watch_selection` on a worker with its own read-only session and change
+  handle, applies each delta to its rows by UUID, and publishes an immutable
+  `RowSet`. A delta whose base is not the applied version restarts from a fresh
+  snapshot. `SchemaTap` is the same pattern over concepts and properties.
+- **Rendering.** Each tool view is its own PyRolyze root mounted in a native
+  tab widget. Large tables are one native item model on a declared
+  `CQTableView`, not rows of widgets.
+
+### Adding a plugin
+
+```python
+# gyldan_admin/plugins/mytool/__init__.py
+MYTOOL_PLUGIN = define_grip("MyTool.Plugin", value_type=object)
+add_entry(MYTOOL_PLUGIN, AdminPlugin(name="My tool", tools={
+    "mytool": ToolDef(
+        label="My tool", glyph="✦", role="stage", view=mytool_view,      # @pyrolyze component(env)
+        tab_taps=lambda tab_id, params, transient: [MyTap(...)],         # per-tab state
+    ),
+}))
+```
+
+Then import it in `gyldan_admin/plugins/__init__.py`.
+
+## Working around the rc1 releases
+
+Built against `grip-pyrolyze 0.1.0rc1`, `grip-core-py 0.1.0rc1`,
+`pyrolyze-qt6 0.1.0rc1` and `pyrolyze 0.1.0rc3` (the version rc1 requires).
+These shaped the code:
+
+- Splitters, tab widgets and docks cannot hold children declaratively, so the
+  frame is native Qt and each pane is a separate PyRolyze root.
+- Only four widget events exist (button click, action trigger, combo text,
+  line-edit text). Row double-click, Enter in the console and input history are
+  wired natively in each tool's `native` hook after reconcile.
+- A grip change delivered off the Qt thread can stall PyRolyze's scheduler, so
+  components read grips through `runtime.UiCtx`, which re-posts every
+  notification to the Qt thread.
+- Per-child stretch passed through `mount(Qt.mounts.widget(stretch=N))` is
+  dropped. Views use the shared size policies in `widgets/fmt.py` instead.
+- `use_grip` needs an explicit context, and components are imported by
+  absolute path.
+
+## Dependencies on Gyldan
+
+`gyldan-admin` uses the public Python APIs of the released `gyldan` package
+(`gyldan_shared`, `gyldan_core`) and nothing else from the Gyldan source tree.
+This build pins `gyldan==0.0.0a13`.
