@@ -63,6 +63,7 @@ QSplitter::handle:vertical { height: 5px; }
 QSplitter::handle:hover { background: %(accent)s; }
 
 QTabWidget::pane { border: 1px solid %(border)s; border-radius: 6px; background: %(panel)s; top: -1px; }
+QTabWidget[dropTarget="true"]::pane { border: 1px solid %(accent)s; background: %(select)s; }
 QTabBar { background: transparent; qproperty-drawBase: 0; }
 QTabBar::tab { background: transparent; color: %(muted)s; padding: 7px 12px 7px 12px; margin-right: 2px;
                border: 1px solid transparent; border-bottom: none;

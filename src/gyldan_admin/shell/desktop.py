@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from grip_core import MultiAtomValueTap
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QDrag, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QSplitter, QStackedWidget, QTabBar, QTabWidget,
     QToolButton, QVBoxLayout, QWidget,
@@ -35,6 +35,86 @@ from ..plugin_api import (
 from . import theme
 
 DOCUMENT_VERSION = 1
+TAB_MIME = "application/x-gyldan-admin-tab"
+
+
+class _AreaBar(QTabBar):
+    """A tab bar that reorders tabs natively and hands a tab pulled off it to a drag."""
+
+    def __init__(self, desktop: "Desktop") -> None:
+        super().__init__()
+        self._desktop = desktop
+        self._held = ""
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        self._held = ""
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self.tabAt(event.position().toPoint())
+            if index >= 0:
+                self._held = str(self.parent().widget(index).property("tabId") or "")
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        pulled_off = not self.rect().adjusted(-30, -18, 30, 18).contains(event.position().toPoint())
+        if self._held and event.buttons() & Qt.MouseButton.LeftButton and pulled_off:
+            held, self._held = self._held, ""
+            # End Qt's own in-bar move before the drag takes the mouse.
+            super().mouseReleaseEvent(QMouseEvent(
+                QEvent.Type.MouseButtonRelease, event.position(), event.globalPosition(),
+                Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+            self._desktop.drag_tab(self, held)
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        self._held = ""
+        super().mouseReleaseEvent(event)
+
+
+class _Area(QTabWidget):
+    """One docking area. It accepts a tab dragged from any area."""
+
+    def __init__(self, desktop: "Desktop", role: str) -> None:
+        super().__init__()
+        self._desktop = desktop
+        self.role = role
+        self.setTabBar(_AreaBar(desktop))
+        self.setAcceptDrops(True)
+
+    def _mark(self, on: bool) -> None:
+        if bool(self.property("dropTarget")) != on:
+            self.setProperty("dropTarget", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def _index_at(self, point: QPoint) -> int:
+        bar = self.tabBar()
+        inside = bar.mapFrom(self, point)
+        if not bar.rect().adjusted(0, -8, self.width(), 8).contains(inside):
+            return self.count()
+        index = bar.tabAt(inside)
+        if index < 0:
+            return self.count()
+        return index + 1 if inside.x() > bar.tabRect(index).center().x() else index
+
+    def dragEnterEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        if event.mimeData().hasFormat(TAB_MIME):
+            self._mark(True)
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        self._mark(False)
+
+    def dropEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        self._mark(False)
+        if event.mimeData().hasFormat(TAB_MIME):
+            tab_id = bytes(event.mimeData().data(TAB_MIME)).decode()
+            self._desktop.move_tab(tab_id, self.role, self._index_at(event.position().toPoint()))
+            event.acceptProposedAction()
 
 
 @dataclass
@@ -65,6 +145,7 @@ class Desktop(QMainWindow):
         self._state_file = state_file
         self._tabs: dict[str, _Tab] = {}
         self._restoring = False
+        self._dragging = False
         self._extras: dict[str, Any] = {}  # plugin-owned document sections (session state)
         self._session_readers: dict[str, Any] = {}
         self._theme = "dark"
@@ -88,7 +169,7 @@ class Desktop(QMainWindow):
 
         self.setWindowTitle("Gyldan Workbench")
         self.resize(1480, 900)
-        self._areas: dict[str, QTabWidget] = {role: self._make_area(role) for role in ROLES}
+        self._areas: dict[str, _Area] = {role: self._make_area(role) for role in ROLES}
         self._chrome = [
             rt.mount_root(chrome.header, rt.ui_ctx()),
             rt.mount_root(chrome.rail, rt.ui_ctx()),
@@ -142,8 +223,8 @@ class Desktop(QMainWindow):
 
     # ---- areas ----------------------------------------------------------
 
-    def _make_area(self, role: str) -> QTabWidget:
-        area = QTabWidget()
+    def _make_area(self, role: str) -> _Area:
+        area = _Area(self, role)
         area.setDocumentMode(False)
         area.setTabsClosable(False)  # each tab carries its own themed close button
         area.setMovable(True)
@@ -154,10 +235,11 @@ class Desktop(QMainWindow):
 
     def _sync_areas(self) -> None:
         for role, area in self._areas.items():
+            shown = area.count() > 0 or self._dragging  # an empty area is a drop zone during a drag
             if role == "stage":
-                self._stage_stack.setCurrentIndex(1 if area.count() else 0)
+                self._stage_stack.setCurrentIndex(1 if shown else 0)
             else:
-                area.setVisible(area.count() > 0)
+                area.setVisible(shown)
         if not self._restoring:
             self._apply_sizes()
 
@@ -165,7 +247,7 @@ class Desktop(QMainWindow):
         """Give each visible area its remembered share; hidden areas take none."""
         columns = [size if widget.isVisibleTo(self._columns) or widget is self._middle else 0
                    for size, widget in zip(self._sizes["columns"], (self._areas["explorer"], self._middle, self._areas["detail"]))]
-        middle = [self._sizes["middle"][0], self._sizes["middle"][1] if self._areas["pulse"].count() else 0]
+        middle = [self._sizes["middle"][0], self._sizes["middle"][1] if self._areas["pulse"].isVisibleTo(self._middle) else 0]
         self._columns.setSizes(columns)
         self._middle.setSizes(middle)
 
@@ -217,6 +299,50 @@ class Desktop(QMainWindow):
             if index >= 0:
                 area.removeTab(index)
         self._dispose(tab)
+        self._sync_areas()
+        self._changed()
+
+    def drag_tab(self, bar: QTabBar, tab_id: str) -> None:
+        """Carry a tab pulled off its bar until it is dropped on an area."""
+        tab = self._tabs.get(tab_id)
+        if tab is None or tab.widget is None:
+            return
+        drag = QDrag(bar)
+        data = QMimeData()
+        data.setData(TAB_MIME, tab_id.encode())
+        drag.setMimeData(data)
+        index = self._areas[tab.record.area].indexOf(tab.widget)
+        if index >= 0:
+            drag.setPixmap(bar.grab(bar.tabRect(index)))
+        self._dragging = True
+        self._sync_areas()
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._dragging = False
+            for area in self._areas.values():
+                area._mark(False)
+            self._sync_areas()
+
+    def move_tab(self, tab_id: str, role: str, index: int | None = None) -> None:
+        """Move a tab to ``role`` at ``index`` (the end if omitted). Its context and taps stay."""
+        tab = self._tabs.get(tab_id)
+        if tab is None or tab.widget is None or role not in self._areas:
+            return
+        source, dest = self._areas[tab.record.area], self._areas[role]
+        old = source.indexOf(tab.widget)
+        index = dest.count() if index is None else max(0, min(index, dest.count()))
+        if source is dest:
+            if index > old:
+                index -= 1
+            if index != old:
+                source.tabBar().moveTab(old, index)
+        else:
+            if old >= 0:
+                source.removeTab(old)
+            tab.record = replace(tab.record, area=role)
+            self._place(tab, index)
+        dest.setCurrentWidget(tab.widget)
         self._sync_areas()
         self._changed()
 
@@ -287,8 +413,14 @@ class Desktop(QMainWindow):
                 widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
         widget.setProperty("tabId", record.id)
         tab.widget = widget
-        area = self._areas[record.area]
-        index = area.addTab(widget, self._title(tab))
+        self._place(tab)
+        self._sync_areas()
+        return tab
+
+    def _place(self, tab: _Tab, index: int | None = None) -> None:
+        """Put the tab's widget in its record's area, with its close button."""
+        record, area = tab.record, self._areas[tab.record.area]
+        index = area.insertTab(area.count() if index is None else index, tab.widget, self._title(tab))
         close = QToolButton()
         close.setText("×")
         close.setObjectName("tab-close")
@@ -296,8 +428,6 @@ class Desktop(QMainWindow):
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.clicked.connect(lambda _checked=False, tab_id=record.id: self.close_tab(tab_id))
         area.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, close)
-        self._sync_areas()
-        return tab
 
     def _focus(self, tab: _Tab) -> None:
         if tab.widget is not None:

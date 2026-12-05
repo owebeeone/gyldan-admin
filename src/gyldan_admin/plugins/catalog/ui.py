@@ -24,12 +24,6 @@ def _pick(pick, cmd) -> None:
         pick(cmd.open)
 
 
-def _handle_named(cmd, handles, label: str) -> None:
-    for handle in handles:
-        if handle.label == label and cmd is not None:
-            cmd.select_handle("main" if label == "main" else handle.id)
-
-
 @pyrolyze
 def concept_properties(concept) -> None:
     with Qt.CQWidget(objectName="card"):
@@ -94,13 +88,16 @@ def catalog_view(env) -> None:
 
                 if schema.state == "error":
                     Qt.CQLabel(schema.message, objectName="error", wordWrap=True)
-                if len(schema.handles) > 1:
+                if target is not None:
                     Qt.CQLabel("HANDLE", objectName="section")
-                    Qt.CQComboBox(
-                        items=[handle.label for handle in schema.handles],
-                        currentText="main" if target is None or target.handle == "main" else target.handle[:8],
-                        on_currentTextChanged=partial(_handle_named, cmd, schema.handles),
-                    )
+                    with Qt.CQWidget():
+                        with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=4):
+                            Qt.CQLabel("main" if target.handle == "main" else target.handle[:8],
+                                       objectName="mono", toolTip=schema.handle_id, sizePolicy=GROW_H)
+                            Qt.CQPushButton(
+                                "Handles ▸", objectName="ghost", toolTip="Browse this database's handles",
+                                on_clicked=partial(launch, open_tool, ToolLink("handles")),
+                            )
 
                 Qt.CQLabel(
                     f"CONCEPTS · live {schema.version}" if schema.state == "live" else "CONCEPTS",

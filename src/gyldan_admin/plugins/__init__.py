@@ -5,6 +5,7 @@ order is the order of the tool rail.
 """
 
 from . import catalog  # noqa: F401, I001
+from . import handles  # noqa: F401
 from . import query  # noqa: F401
 from . import instances  # noqa: F401
 from . import inspector  # noqa: F401

@@ -24,11 +24,11 @@ from gyldan_core import graph
 from ..plugin_api import DESKTOP_SET_TAB_PARAMS, intent
 from . import worker as gw
 from .grips import (
-    CATALOG, CATALOG_CMD, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, INSPECTION, INSPECTION_CMD, QUERY,
+    CATALOG, CATALOG_CMD, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, INSPECTION, INSPECTION_CMD, QUERY,
     QUERY_ERROR, ROWS, ROWS_CMD, SCHEMA, TARGET,
 )
 from .model import (
-    LABEL_FIELDS, CatalogView, Inspection, QuerySpec, Row, RowSet, SchemaView, Target, version_text,
+    LABEL_FIELDS, CatalogView, HandlesView, Inspection, QuerySpec, Row, RowSet, SchemaView, Target, version_text,
 )
 from .query_text import QueryError, compile_spec, scan_all
 
@@ -193,7 +193,7 @@ class SchemaTap(_TargetTap):
             return
         view = reader.at(delta.to_version)
         schema = SchemaView(
-            state="live", version=version_text(delta.to_version), handles=gw.read_handles(reader),
+            state="live", version=version_text(delta.to_version),
             concepts=gw.read_schema(view), handle_id=reader.get_id(),
         )
         if self._current(gen):
@@ -202,6 +202,42 @@ class SchemaTap(_TargetTap):
     def _error(self, gen: int, error: BaseException) -> None:
         if self._current(gen):
             self.put({SCHEMA: SchemaView(state="error", message=gw.explain(error))})
+
+
+class HandlesTap(_TargetTap):
+    """The handles of the target's database, re-read while a Handles tab is open.
+
+    A commit on a child handle does not wake a change handle on ``main``, so
+    this polls the committed versions instead of watching.
+    """
+
+    def __init__(self, worker: gw.Worker) -> None:
+        super().__init__(worker, {HANDLES: HandlesView()})
+        self._database: tuple[str, str] | None = None
+
+    def _retarget(self) -> None:
+        target = self.target()
+        database = (target.path, target.database_id) if target is not None else None
+        if database == self._database and self._watch is not None:
+            return  # only the selected handle changed
+        gen = self._next_gen()
+        self._database = database
+        if target is None:
+            self.put({HANDLES: HandlesView()})
+            return
+        self.put({HANDLES: HandlesView(state="opening")})
+        self._watch = self._worker.every(gw.POLL_SECONDS, partial(self._read, gen, target), partial(self._error, gen))
+
+    def _read(self, gen: int, target: Target) -> None:
+        if not self._current(gen):
+            return
+        view = HandlesView(state="live", handles=gw.read_handles(self._worker.root(target)))
+        if self._current(gen) and view != self.value(HANDLES):
+            self.put({HANDLES: view})
+
+    def _error(self, gen: int, error: BaseException) -> None:
+        if self._current(gen):
+            self.put({HANDLES: HandlesView(state="error", message=gw.explain(error))})
 
 
 def _columns(rows: Mapping[str, Row]) -> tuple[str, ...]:

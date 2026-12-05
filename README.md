@@ -33,11 +33,20 @@ Tests: `uv pip install --python .venv pytest` then `.venv/Scripts/python -m pyte
 
 | Tool | Area | What it shows |
 | --- | --- | --- |
-| Catalog | explorer | Catalog directory, databases with discovery problems, handles, and the concepts and property definitions of the selected handle, watched live. |
+| Catalog | explorer | Catalog directory, databases with discovery problems, and the concepts and property definitions of the selected handle, watched live. |
+| Handles | explorer | The handle tree of the database: parents, children and each handle's committed version, re-read every second. Click a handle to make it the one every tool reads. |
 | Instances | stage | Every instance of a concept as a live query. Rows update in place by UUID; the header shows the committed version of the applied rows. |
 | Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
 | Inspector | detail | One object with typed values, keyed entries, and absent, explicit-null and targetless references kept apart. Every reference hop reads the same pinned version. **Keep** holds it as evidence. |
 | Console | pulse | A Python REPL with a read-only handle on the target. |
+
+Drag a tab within its bar to reorder it, or pull it off the bar and drop it on
+another area to move it there. Empty areas appear as drop zones during the
+drag. The layout is saved with the tab's new area.
+
+The sample has three child handles: a branch with its own commit, a handle
+under that branch, and an overlay. `gyldan-admin-sample DIR --handles` adds
+them to a sample created before they existed.
 
 All sessions are read-only. The transaction editor (Preview, Commit, Rollback)
 is the design's second prototype and is not built.
@@ -55,7 +64,7 @@ gyldan_admin/
   chrome.py       header, tool rail, status strip, welcome page (composition-level surfaces)
   data/           the only code that talks to Gyldan: worker, display model, grips, taps, sample
   widgets/        the native results table and the shared results panel
-  plugins/        catalog, query, instances, inspector, console
+  plugins/        catalog, handles, query, instances, inspector, console
   main.py         composition root
 ```
 
@@ -119,6 +128,13 @@ These shaped the code:
   absolute path.
 
 ## Dependencies on Gyldan
+
+`gyldan 0.0.0a13` resolves only `main` through `get_handle` and
+`Catalog.open_changes`. A child handle is found by walking the handle iterator
+from `main`, and its tables are refreshed by polling its committed version once
+a second and re-evaluating the selection when it advances. The release also
+refuses more than one parent per handle and does not report a handle's mode
+(copy-on-write or overlay), so the Handles tool shows neither.
 
 `gyldan-admin` uses the public Python APIs of the released `gyldan` package
 (`gyldan_shared`, `gyldan_core`) and nothing else from the Gyldan source tree.

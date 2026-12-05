@@ -2,19 +2,22 @@
 
 Scope notes: CATALOG, TARGET and SCHEMA are workspace-wide and provided at the
 root. ROWS, QUERY, INSPECTION and CONSOLE are per tab: each tab's context holds
-its own tap, so two tabs never share rows or a pinned view.
+its own tap, so two tabs never share rows or a pinned view. HANDLES is per tab
+too: the handle list is only polled while a Handles tab is open.
 """
 
 from __future__ import annotations
 
 
 from ..runtime import define_grip
-from .model import CatalogView, Inspection, QuerySpec, RowSet, SchemaView
+from .model import CatalogView, HandlesView, Inspection, QuerySpec, RowSet, SchemaView
 
 CATALOG = define_grip("Gyldan.Catalog", CatalogView())
 CATALOG_CMD = define_grip("Gyldan.Catalog.Cmd", value_type=object)  # open, refresh, select, select_handle
 TARGET = define_grip("Gyldan.Target", value_type=object)  # model.Target | None
 SCHEMA = define_grip("Gyldan.Schema", SchemaView())
+
+HANDLES = define_grip("Gyldan.Handles", HandlesView())
 
 ROWS = define_grip("Gyldan.Rows", RowSet())
 ROWS_CMD = define_grip("Gyldan.Rows.Cmd", value_type=object)  # watch, run_once, stop

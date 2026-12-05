@@ -78,9 +78,35 @@ class ConceptInfo:
 
 @dataclass(frozen=True)
 class HandleInfo:
+    """One handle of a database as the committed view shows it."""
+
     id: str
     label: str
+    key: str = "main"  # what Target.handle holds for it: "main" or the UUID
     depth: int = 0
+    parents: tuple[str, ...] = ()
+    children: int = 0
+    version: str = ""
+    change: int = 0  # the handle's own committed change number
+
+    @property
+    def facts(self) -> tuple[tuple[str, str], ...]:
+        return (
+            ("uuid", self.id),
+            ("parents", ", ".join(self.parents) if self.parents else "none · root handle"),
+            ("children", str(self.children)),
+            ("committed", self.version),
+            ("own changes", str(self.change)),
+        )
+
+
+@dataclass(frozen=True)
+class HandlesView:
+    """The handles of the target's database, in parent-before-child order."""
+
+    state: str = "closed"  # closed | opening | live | error
+    message: str = ""
+    handles: tuple[HandleInfo, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -90,7 +116,6 @@ class SchemaView:
     state: str = "closed"  # closed | opening | live | error
     message: str = ""
     version: str = ""
-    handles: tuple[HandleInfo, ...] = ()
     concepts: tuple[ConceptInfo, ...] = ()
     handle_id: str = ""
 

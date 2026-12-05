@@ -227,3 +227,84 @@ def test_a_missing_plugin_leaves_a_placeholder_tab(bench):
     tab = desktop._mount(TabRecord("ghost", "retired-tool", "stage", {}), {})
     assert tab.tool is None and "retired-tool" in tab.widget.text()
     desktop.close_tab("ghost")
+
+
+def test_tabs_move_between_areas(bench):
+    from PySide6.QtCore import QMimeData, QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.shell.desktop import TAB_MIME
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("console"))
+    tab = tabs(desktop, "console")[0]
+    context, widget = tab.context, tab.widget
+    assert tab.record.area == "pulse"
+
+    desktop.move_tab(tab.record.id, "detail", 0)
+    assert tab.record.area == "detail"
+    assert desktop._areas["detail"].widget(0) is widget
+    assert desktop._areas["pulse"].indexOf(widget) == -1
+    assert tab.context is context  # the tab keeps its context and taps
+    assert {"tool": "console", "area": "detail"}.items() <= next(
+        item for item in desktop.document()["tabs"] if item["id"] == tab.record.id).items()
+
+    # A drop on another area carries the tab id and lands it there.
+    data = QMimeData()
+    data.setData(TAB_MIME, tab.record.id.encode())
+    area = desktop._areas["pulse"]
+    drop = QDropEvent(QPointF(20, 60), Qt.DropAction.MoveAction, data, Qt.MouseButton.LeftButton,
+                      Qt.KeyboardModifier.NoModifier)
+    area.dropEvent(drop)
+    assert tab.record.area == "pulse" and area.indexOf(widget) >= 0
+    pump(app, lambda: area.isVisible(), message="pulse area shown again")
+    desktop.close_tab(tab.record.id)
+
+
+def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
+    import gyldan_shared as shared
+
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, catalog, _state = bench
+    desktop.open_tool(ToolLink("handles"))
+    tool = tabs(desktop, "handles")[0]
+    view = lambda: UiCtx(tool.context).get(HANDLES)  # noqa: E731
+    pump(app, lambda: view().state == "live", message="live handles")
+    handles = view().handles
+    assert [handle.depth for handle in handles] == [0, 1, 2, 1]
+    main, branch, nested, _overlay = handles
+    assert main.key == "main" and main.children == 2 and not main.parents
+    assert branch.parents == (main.id,) and branch.change == 1 and nested.parents == (branch.id,)
+
+    cmd = rt.ui_ctx().get(CATALOG_CMD)
+    cmd.select_handle(branch.key)
+    try:
+        pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == branch.id, message="schema on the branch")
+        desktop.open_tool(ToolLink("instances", {"concept": "Loan"}))
+        table = tabs(desktop, "instances")[-1]
+        notes = lambda: {row.cells["note"].text for row in rows_of(table).rows if "note" in row.cells}  # noqa: E731
+        pump(app, lambda: rows_of(table).state == "live" and "what-if: waive the fine" in notes(),
+             message="branch rows")
+
+        info = shared.Catalog(catalog).databases()[0]
+        session = shared.Catalog(catalog).open(database_id=info.database_id)
+        try:
+            writer = next(item for item in session.get_handle("main").iterator() if item.get_id() == branch.id)
+            with writer.transaction():
+                for record in writer.instances_of(writer.get_concept("Loan").get_instance_id()):
+                    record.set_property("note", sample._string("branch commit"))
+        finally:
+            session.close()
+        pump(app, lambda: notes() == {"branch commit"}, message="polled branch rows")
+        pump(app, lambda: view().handles[1].change == 2, message="branch version in the handle list")
+        assert view().handles[0].version == main.version  # main did not move
+        desktop.close_tab(table.record.id)
+    finally:
+        cmd.select_handle("main")
+    pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == main.id, message="schema back on main")
+    desktop.close_tab(tool.record.id)

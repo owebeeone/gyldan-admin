@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import traceback
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import aclosing
@@ -27,6 +27,33 @@ from .model import (
 )
 
 BUILTIN_CONCEPTS = frozenset({"concept", "property"})
+POLL_SECONDS = 1.0
+
+
+def resolve_handle(session, handle: str):
+    """``main`` by name, or a descendant by UUID.
+
+    gyldan 0.0.0a13 resolves only ``main`` through ``get_handle``; a child is
+    reached by walking the handle iterator from it.
+    """
+    main = session.get_handle("main")
+    if handle == "main":
+        return main
+    for item in main.iterator():
+        if item.get_id() == handle:
+            return item
+    raise LookupError(f"handle {short(handle)} is not in this database")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """A whole result, shaped like the first delivery of ``graph.watch_selection``."""
+
+    to_version: Any
+    added: dict
+    from_version: Any = None
+    updated: dict = field(default_factory=dict)
+    removed: tuple = ()
 
 
 def explain(error: BaseException) -> str:
@@ -89,7 +116,11 @@ class Worker:
             if session is None or session.is_closed():
                 session = shared.Catalog(target.path).open(database_id=target.database_id, read_only=True)
                 self._sessions[key] = session
-        return session.get_handle(target.handle)
+        return resolve_handle(session, target.handle)
+
+    def root(self, target: Target):
+        """The live read-only ``main`` handle of the target's database."""
+        return self.reader(replace(target, handle="main"))
 
     def release(self, target: Target | None) -> None:
         if target is None:
@@ -107,6 +138,10 @@ class Worker:
 
         ``on_delta(delta, reader)`` runs on a worker thread for the first
         snapshot (even an empty one) and for every later non-empty delta.
+
+        Change handles in gyldan 0.0.0a13 open only on ``main``. A child handle
+        is followed by polling its committed version and delivering a fresh
+        snapshot each time it advances.
         """
         watch = Watch(self._loop)
 
@@ -122,7 +157,10 @@ class Worker:
         try:
             catalog = shared.Catalog(target.path)
             database = await asyncio.to_thread(catalog.open, database_id=target.database_id, read_only=True)
-            reader = database.get_handle(target.handle)
+            reader = await asyncio.to_thread(resolve_handle, database, target.handle)
+            if target.handle != "main":
+                await self._poll(watch, reader, selection, params, on_delta)
+                return
             async with catalog.open_changes(target.database_id, handle=target.handle, interval=0.5) as changes, \
                     aclosing(graph.watch_selection(changes, reader, selection, params)) as deliveries:
                 async for delta in deliveries:
@@ -140,6 +178,47 @@ class Worker:
         finally:
             if database is not None:
                 await asyncio.to_thread(database.close)
+
+    async def _poll(self, watch: Watch, reader, selection, params, on_delta) -> None:
+        def changed(seen):
+            view = reader.snapshot(committed=True)
+            if view.get_version() == seen:
+                return None
+            found = graph.evaluate(view, selection, params)
+            return Snapshot(found.version, dict(found.records))
+
+        seen = None
+        while not watch.stopped:
+            snapshot = await asyncio.to_thread(changed, seen)
+            if snapshot is not None:
+                seen = snapshot.to_version
+                await asyncio.to_thread(on_delta, snapshot, reader)
+            await asyncio.sleep(POLL_SECONDS)
+
+    def every(self, seconds: float, fn: Callable[[], None], on_error: Callable[[BaseException], None]) -> Watch:
+        """Call ``fn`` on a worker thread now and every ``seconds`` until stopped or it raises."""
+        watch = Watch(self._loop)
+
+        async def run() -> None:
+            try:
+                while not watch.stopped:
+                    await asyncio.to_thread(fn)
+                    await asyncio.sleep(seconds)
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                if not watch.stopped:
+                    try:
+                        on_error(error)
+                    except Exception:
+                        traceback.print_exc()
+
+        def start() -> None:
+            if not watch.stopped:
+                watch._task = self._loop.create_task(run())
+
+        self._loop.call_soon_threadsafe(start)
+        return watch
 
     def close(self) -> None:
         """Stop every watch, wait for their sessions to close, then close the rest."""
@@ -207,13 +286,21 @@ def read_schema(view) -> tuple[ConceptInfo, ...]:
     return tuple(concepts)
 
 
-def read_handles(reader) -> tuple[HandleInfo, ...]:
-    root = reader.get_id()
+def read_handles(root) -> tuple[HandleInfo, ...]:
+    """Every handle reachable from ``root``, parents before children, at its committed version."""
+    found = [(handle.get_id(), tuple(handle.get_parent_ids()), handle.snapshot(committed=True).get_version())
+             for handle in root.iterator()]
+    root_id = root.get_id()
+    depth: dict[str, int] = {}
     handles = []
-    for handle in reader.iterator():
-        identity = handle.get_id()
-        parents = handle.get_parent_ids()
-        handles.append(HandleInfo(identity, "main" if identity == root else short(identity), 1 if parents else 0))
+    for identity, parents, version in found:
+        depth[identity] = 1 + max((depth.get(parent, 0) for parent in parents), default=-1)
+        handles.append(HandleInfo(
+            id=identity, label="main" if identity == root_id else short(identity),
+            key="main" if identity == root_id else identity, depth=depth[identity], parents=parents,
+            children=sum(1 for _id, others, _version in found if identity in others),
+            version=version_text(version), change=version.layers[0].change_number,
+        ))
     return tuple(handles)
 
 

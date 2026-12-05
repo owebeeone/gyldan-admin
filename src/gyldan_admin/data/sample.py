@@ -127,9 +127,25 @@ def create_sample(directory: Path, *, seed: int = 7) -> tuple[str, tuple]:
             _create(handle, loan, status=_string("returned"), due_day=_number(today - 20),
                     returned_day=_number(today - 22), borrower=_ref(None), copy=_ref(copies[0]),
                     note=_string("borrower record merged"))
+        add_handles(handle)
         return database.database_id(), tuple(database.creation_warnings)
     finally:
         database.close()
+
+
+def add_handles(main) -> tuple[str, ...]:
+    """Give ``main`` a small handle tree: a what-if branch with its own commit and two more."""
+    from gyldan_core import HandleEnum
+
+    branch = main.create_handle(HandleEnum.COW)
+    loan = branch.get_concept("Loan").get_instance_id()
+    with branch.transaction():
+        for record in branch.instances_of(loan):
+            if record.get_property_or("status").value == "overdue":
+                record.set_property("note", _string("what-if: waive the fine"))
+    overlay = main.create_handle(HandleEnum.OVERLAY)
+    nested = branch.create_handle(HandleEnum.COW)
+    return branch.get_id(), overlay.get_id(), nested.get_id()
 
 
 def simulate(directory: Path, *, interval: float = 2.0, seed: int | None = None) -> None:
@@ -176,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gyldan-admin-sample", description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--simulate", action="store_true", help="keep committing loans and returns")
+    parser.add_argument("--handles", action="store_true", help="add child handles to an existing sample")
     parser.add_argument("--interval", type=float, default=2.0, help="seconds between simulated commits")
     args = parser.parse_args(argv)
     directory = args.directory.resolve()
@@ -187,6 +204,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"warning: {warning.message}")
     else:
         print(f"{DATABASE} already exists in {directory}")
+        if args.handles:
+            info = next(item for item in existing if item.name == DATABASE)
+            database = shared.Catalog(directory).open(database_id=info.database_id)
+            try:
+                main_handle = database.get_handle("main")
+                if len(list(main_handle.iterator())) > 1:
+                    print("it already has child handles")
+                else:
+                    print("added handles " + ", ".join(identity[:8] for identity in add_handles(main_handle)))
+            finally:
+                database.close()
     if args.simulate:
         simulate(directory, interval=args.interval)
     return 0
