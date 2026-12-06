@@ -13,11 +13,10 @@ from typing import Any
 
 from grip_core import GripContext
 from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
-from PySide6.QtWidgets import QWidget
-from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, on_ui_thread
-from pyrolyze_qt6.native_host import mount_root as _mount_root
+from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, mount_root, on_ui_thread
 
 __all__ = [
+    "QtRoot",
     "UiCtx",
     "define_grip",
     "grok",
@@ -124,32 +123,6 @@ class UiCtx:
 
 def ui_ctx(context: GripContext | None = None) -> UiCtx:
     return UiCtx(context or main)
-
-
-def mount_root(component: Any, *args: Any, after: Callable[[QWidget], None] | None = None) -> QtRoot:
-    """Mount ``component(*args)`` as its own root (``pyrolyze_qt6.native_host.mount_root``).
-
-    ``after(root_widget)`` runs after the first reconcile and after the
-    reconcile that follows each flush. Tools use it to wire the native signals
-    and item models the declarative layer does not cover.
-    """
-    root = _mount_root(component, *args)
-    if after is None:
-        return root
-
-    def run_after() -> None:
-        if not root.closed and root.widget is not None:
-            after(root.widget)
-
-    def post_flush(flush: Callable[[], None]) -> None:
-        # The poster runs callbacks in posting order: this follows the flush
-        # and its reconcile.
-        root.post_flush(flush)
-        root.poster.post(run_after)
-
-    root.context.set_flush_poster(post_flush)
-    run_after()
-    return root
 
 
 _closers: list[Callable[[], None]] = []

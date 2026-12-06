@@ -404,8 +404,7 @@ class Desktop(QMainWindow):
                         context.register_tap(tap)
                         tab.taps.append(tap)
                 env = TabEnv(record.id, record.tool_id, rt.UiCtx(context))
-                after = (lambda w, t=tool, e=env: t.native(w, e)) if tool.native is not None else None
-                tab.root = rt.mount_root(tool.view, env, after=after)
+                tab.root = rt.mount_root(tool.view, env)
                 widget = tab.root.widget
             except Exception as error:
                 traceback.print_exc()

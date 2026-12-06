@@ -73,9 +73,6 @@ class ToolDef:
     description: str = ""
     # Taps registered on the tab's own context when the tab opens.
     tab_taps: Callable[[str, Mapping[str, Any], Mapping[str, Any]], Sequence[Any]] | None = None
-    # Runs on the Qt thread after every reconcile of the view: wire native
-    # signals and item models here. Must be idempotent.
-    native: Callable[[Any, TabEnv], None] | None = None
     # Tab title from the persisted params.
     title: Callable[[Mapping[str, Any]], str] | None = None
     # "new": every link opens a tab. "match": reuse a tab with equal params.

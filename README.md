@@ -130,14 +130,25 @@ Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
 - The frame is native Qt and each pane is a separate PyRolyze root. Splitters
   and tab widgets take declared children at rc3, but the shell moves tabs
   natively by drag, and a declared tab order replaces a native move at the
-  next update. A tab bar's `tabMoved` has no declared event, and a splitter's
-  sizes reset when a declared child is added.
+  next update. `CQTabBar` declares `tabMoved` at rc4 but `CQTabWidget` does
+  not reach its tab bar's, pulling a tab off the bar needs drag events, and a
+  splitter's sizes reset when a declared child is added.
 - Enter, **Run**, the input line's `text` and the transcript in the console
   are declared. pyrolyze-qt6 rc4 skips writing a USER property the widget
   already holds, so typing keeps the cursor and undo history.
-- What has no declarative form is wired in each tool's `native` hook after
-  reconcile: input history keys and following the console output, and the
-  table's item model, header settings and row double-click.
+- Tools have no native hook. What has no declarative form is wired from the
+  declared widget's `on_mount` and released in its `on_unmount`; the row
+  double-click is a declared `on_doubleClicked`. The native pieces left:
+  - the console's Up/Down history, an event filter on the input line, until
+    PyRolyze declares key events (events plan slice 6);
+  - following the console output, which scrolls the text edit's own scroll
+    bar a turn after each `setPlainText`; no planned slice covers it;
+  - the rows table's item model, fed by `UiCtx.watch` on `ROWS` and
+    `DESKTOP_THEME`, and its header settings, which live on header objects
+    the view owns; the item model is native by design and no planned slice
+    covers the header settings;
+  - the shell frame: tab reordering, dragging a tab to another area and
+    splitter sizes (see above), where dragging waits on slice 6.
 - Components read grips through `runtime.UiCtx`. A change delivered off the
   Qt thread reaches PyRolyze directly, and PyRolyze posts it through the
   root's flush poster. `UiCtx.watch`, for native code outside any root,
