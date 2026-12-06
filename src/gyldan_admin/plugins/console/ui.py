@@ -13,6 +13,7 @@ from PySide6.QtCore import QMargins
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CONSOLE, CONSOLE_BUSY, CONSOLE_CMD
+from gyldan_admin.plugins.console.native import follow_output, install_history_keys
 from gyldan_admin.widgets.fmt import GROW, GROW_H, call
 
 INPUT_NAME = "console-input"
@@ -47,12 +48,14 @@ def console_view(env) -> None:
     submit = partial(_submit, cmd, set_draft)
     with Qt.CQWidget(objectName="surface"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 10, 10, 10), spacing=8):
-            Qt.CQPlainTextEdit(objectName=OUTPUT_NAME, readOnly=True, sizePolicy=GROW, plainText=transcript)
+            Qt.CQPlainTextEdit(objectName=OUTPUT_NAME, readOnly=True, sizePolicy=GROW, plainText=transcript,
+                               on_mount=follow_output)
             with Qt.CQWidget():
                 with Qt.CQHBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=8):
                     Qt.CQLabel("…" if busy else "❯", objectName="brand")
                     Qt.CQLineEdit(objectName=INPUT_NAME, sizePolicy=GROW_H, text=draft,
                                   placeholderText="rows('Loan')   ·   Enter to run, ↑ ↓ for history",
-                                  on_textChanged=set_draft, on_returnPressed=submit)
+                                  on_textChanged=set_draft, on_returnPressed=submit,
+                                  on_mount=partial(install_history_keys, ctx))
                     Qt.CQPushButton("Run", objectName=RUN_NAME, on_clicked=submit)
                     Qt.CQPushButton("Clear", objectName="ghost", on_clicked=partial(call, cmd, "clear"))

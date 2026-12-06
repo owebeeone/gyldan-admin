@@ -210,18 +210,11 @@ def test_console_evaluates_against_the_target(bench):
     type_line(app, field, "len(rows('Borrower'))")
     field.returnPressed.emit()
     pump(app, lambda: UiCtx(tab.context).get(CONSOLE).rstrip().endswith("\n8"), message="console result")
-    pump(app, lambda: field.text() == "", message="input cleared")
-    output = tab.widget.findChild(QPlainTextEdit, "console-output")
-    pump(app, lambda: output.toPlainText() == UiCtx(tab.context).get(CONSOLE), message="transcript shown")
-    QApplication.sendEvent(field, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
-    assert field.text() == "len(rows('Borrower'))"  # Up recalls the last line
-    run = tab.widget.findChild(QPushButton, "console-run")
-    run.click()
-    pump(app, lambda: field.text() == "", message="input cleared after Run")
 
 
-def test_console_view_submits_declaratively(bench):
-    """Enter and Run submit, the line clears and the transcript shows through declared props alone."""
+def test_console_view_works_with_no_native_hook(bench):
+    """Mounted as a plain root: Enter and Run submit and clear the line, Up
+    recalls history, and the output shows the transcript and follows its end."""
     from gyldan_admin import runtime as rt
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import TabEnv, ToolLink
@@ -233,18 +226,25 @@ def test_console_view_submits_declaratively(bench):
     ctx = UiCtx(tab.context)
     root = rt.mount_root(tab.tool.view, TabEnv(tab.record.id, tab.record.tool_id, ctx))
     try:
+        root.widget.resize(480, 240)
+        root.widget.show()
         field = root.widget.findChild(QLineEdit, "console-input")
         output = root.widget.findChild(QPlainTextEdit, "console-output")
-        run = next(button for button in root.widget.findChildren(QPushButton) if button.text() == "Run")
+        run = root.widget.findChild(QPushButton, "console-run")
         type_line(app, field, "40 + 2")
         field.returnPressed.emit()
         pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n42"), message="Enter result")
         pump(app, lambda: field.text() == "", timeout=2.0, message="input cleared after Enter")
-        type_line(app, field, "6 * 7 + 1")
+        QApplication.sendEvent(field, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
+        pump(app, lambda: field.text() == "40 + 2", timeout=2.0, message="Up recalls the last line")
+        type_line(app, field, "print('line\\n' * 60)")
         run.click()
-        pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n43"), message="Run result")
+        pump(app, lambda: ctx.get(CONSOLE).count("line\n") >= 60, message="Run result")
         pump(app, lambda: field.text() == "", timeout=2.0, message="input cleared after Run")
         pump(app, lambda: output.toPlainText() == ctx.get(CONSOLE), message="transcript shown")
+        bar = output.verticalScrollBar()
+        pump(app, lambda: bar.maximum() > 0 and bar.value() == bar.maximum(), timeout=2.0,
+             message="output follows its end")
     finally:
         root.close()
 
