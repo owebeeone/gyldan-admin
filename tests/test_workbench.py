@@ -51,6 +51,13 @@ def type_line(app, field, text):
     app.processEvents()
 
 
+def settle(app, turns=10):
+    """Let posted re-renders run."""
+    for _ in range(turns):
+        app.processEvents()
+        time.sleep(0.01)
+
+
 def tabs(desktop, tool_id):
     return [tab for tab in desktop._tabs.values() if tab.record.tool_id == tool_id]
 
@@ -208,11 +215,13 @@ def test_console_evaluates_against_the_target(bench):
     pump(app, lambda: output.toPlainText() == UiCtx(tab.context).get(CONSOLE), message="transcript shown")
     QApplication.sendEvent(field, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
     assert field.text() == "len(rows('Borrower'))"  # Up recalls the last line
-    field.clear()
+    run = tab.widget.findChild(QPushButton, "console-run")
+    run.click()
+    pump(app, lambda: field.text() == "", message="input cleared after Run")
 
 
 def test_console_view_submits_declaratively(bench):
-    """Enter and Run submit, the transcript shows and the input clears with no native hook."""
+    """Enter and Run submit and the transcript shows through declared props alone."""
     from gyldan_admin import runtime as rt
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import TabEnv, ToolLink
@@ -230,19 +239,38 @@ def test_console_view_submits_declaratively(bench):
         type_line(app, field, "40 + 2")
         field.returnPressed.emit()
         pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n42"), message="Enter result")
-        pump(app, lambda: field.text() == "", message="input cleared after Enter")
         type_line(app, field, "6 * 7 + 1")
         run.click()
         pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n43"), message="Run result")
-        pump(app, lambda: field.text() == "", message="input cleared after Run")
         pump(app, lambda: output.toPlainText() == ctx.get(CONSOLE), message="transcript shown")
     finally:
         root.close()
         root.widget.deleteLater()
 
 
-@pytest.mark.xfail(strict=True, reason="pyrolyze-qt6 0.1.0rc3 does not re-check QLineEdit.text against the "
-                   "live widget (plan slice 3a), so an edit and Enter in the same event-loop turn leave the line")
+def test_console_input_keeps_the_cursor_and_undo_while_typing(bench):
+    """Typing re-renders the view, which must not rewrite the line under the cursor."""
+    from PySide6.QtTest import QTest
+
+    from gyldan_admin.plugin_api import ToolLink
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("console"))
+    (tab,) = tabs(desktop, "console")
+    field = tab.widget.findChild(QLineEdit, "console-input")
+    try:
+        QTest.keyClicks(field, "hello")
+        settle(app)
+        field.setCursorPosition(2)
+        QTest.keyClick(field, "X")
+        settle(app)
+        assert field.text() == "heXllo"
+        assert field.cursorPosition() == 3
+        assert field.isUndoAvailable()
+    finally:
+        field.clear()
+
+
 def test_console_clears_an_edit_submitted_in_the_same_turn(bench):
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import ToolLink

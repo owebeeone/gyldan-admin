@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QPushButton
 
 from ...data import service
 from ...data.grips import CONSOLE_CMD
 from ...data.taps import ConsoleTap
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from .ui import console_view
+from .ui import INPUT_NAME, OUTPUT_NAME, RUN_NAME, console_view
 
 CONSOLE_PLUGIN = define_grip("Console.Plugin", value_type=object)
 
@@ -42,13 +42,21 @@ def _follow_output(output: QPlainTextEdit) -> None:
 
 
 def _bind(root, env) -> None:
-    """Install what has no declarative form yet: the history keys and following the output."""
-    field = root.findChild(QLineEdit, "console-input")
-    output = root.findChild(QPlainTextEdit, "console-output")
-    if field is None or output is None or field.property("consoleBound"):
+    """Install what has no declarative form yet: the history keys, clearing the
+    submitted line and following the output.
+
+    The clear is connected after the declared submit, so it runs once the line
+    has been handed over.
+    """
+    field = root.findChild(QLineEdit, INPUT_NAME)
+    output = root.findChild(QPlainTextEdit, OUTPUT_NAME)
+    run = root.findChild(QPushButton, RUN_NAME)
+    if field is None or output is None or run is None or field.property("consoleBound"):
         return
     field.setProperty("consoleBound", True)
     _HistoryKeys(field, env)
+    field.returnPressed.connect(field.clear)
+    run.clicked.connect(field.clear)
     output.textChanged.connect(lambda: _follow_output(output))
     _follow_output(output)
 
