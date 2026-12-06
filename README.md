@@ -132,15 +132,12 @@ Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
   natively by drag, and a declared tab order replaces a native move at the
   next update. A tab bar's `tabMoved` has no declared event, and a splitter's
   sizes reset when a declared child is added.
-- Enter and **Run** in the console and the transcript are declared. The
-  input line's `text` is not: a declared `text` is re-applied on every
-  re-render without checking the live `QLineEdit`, and `setText` moves the
-  cursor to the end and drops the undo history after each key. The native
-  hook clears the line after the declared submit instead.
+- Enter, **Run**, the input line's `text` and the transcript in the console
+  are declared. pyrolyze-qt6 rc4 skips writing a USER property the widget
+  already holds, so typing keeps the cursor and undo history.
 - What has no declarative form is wired in each tool's `native` hook after
-  reconcile: clearing the submitted console line, input history keys and
-  following the console output, and the table's item model, header settings
-  and row double-click.
+  reconcile: input history keys and following the console output, and the
+  table's item model, header settings and row double-click.
 - Components read grips through `runtime.UiCtx`. A change delivered off the
   Qt thread reaches PyRolyze directly, and PyRolyze posts it through the
   root's flush poster. `UiCtx.watch`, for native code outside any root,
