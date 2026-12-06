@@ -459,3 +459,16 @@ def test_a_grip_published_from_worker_threads_renders_on_the_qt_thread(bench):
         stop()
         root.close()
         context.unregister_tap(tap)
+
+
+def test_shutdown_drops_posts_still_queued(bench, monkeypatch):
+    from gyldan_admin import runtime as rt
+
+    app = bench[0]
+    ran: list[str] = []
+    rt.ui_post(lambda: ran.append("before"))
+    settle(app, 3)
+    rt.ui_post(lambda: ran.append("after"))
+    monkeypatch.setattr(rt, "_delivering", False)  # what shutdown() sets
+    settle(app, 3)
+    assert ran == ["before"]

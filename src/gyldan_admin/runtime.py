@@ -7,7 +7,6 @@ plugins resolve them in the same graph of contexts.
 from __future__ import annotations
 
 import asyncio
-import threading
 import time
 import traceback
 from collections.abc import Callable
@@ -16,9 +15,8 @@ from typing import Any
 from grip_core import GripContext
 from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
 from pyrolyze.runtime import ExternalStoreRef
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import QApplication, QWidget
-from pyrolyze_qt6.native_host import QtRoot
+from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, on_ui_thread
 from pyrolyze_qt6.native_host import mount_root as _mount_root
 
 __all__ = [
@@ -41,52 +39,20 @@ home: GripContext = grok.main_home_context
 main: GripContext = grok.main_presentation_context
 
 
-class _UiDispatcher(QObject):
-    """Runs callables on the Qt thread, whichever thread asked."""
-
-    requested = Signal(object)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.active = True
-        self.requested.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
-
-    @Slot(object)
-    def _deliver(self, callback: Callable[[], None]) -> None:
-        if not self.active:
-            return
-        try:
-            callback()
-        except Exception:  # keep the event loop alive; a tool error is not fatal
-            traceback.print_exc()
-
-
-_dispatcher: _UiDispatcher | None = None
-_lock = threading.Lock()
-
-
-def _ui() -> _UiDispatcher:
-    global _dispatcher
-    if _dispatcher is None:
-        with _lock:
-            if _dispatcher is None:
-                app = QApplication.instance()
-                if app is None:
-                    raise RuntimeError("create the QApplication before using the runtime")
-                dispatcher = _UiDispatcher()
-                dispatcher.moveToThread(app.thread())
-                _dispatcher = dispatcher
-    return _dispatcher
-
-
-def on_ui_thread() -> bool:
-    app = QApplication.instance()
-    return app is not None and QThread.currentThread() is app.thread()
+_delivering = True
 
 
 def ui_post(callback: Callable[[], None]) -> None:
-    """Queue ``callback`` for the Qt thread. Safe from any thread."""
-    _ui().requested.emit(callback)
+    """Queue ``callback`` for the Qt thread through ``QtUiPoster``. Safe from any thread.
+
+    Callbacks still queued when :func:`shutdown` runs are dropped.
+    """
+
+    def deliver() -> None:
+        if _delivering:
+            callback()
+
+    QtUiPoster.instance().post(deliver)
 
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -261,8 +227,8 @@ def at_shutdown(closer: Callable[[], None]) -> None:
 
 
 def shutdown() -> None:
-    if _dispatcher is not None:
-        _dispatcher.active = False
+    global _delivering
+    _delivering = False
     for closer in reversed(_closers):
         try:
             closer()
