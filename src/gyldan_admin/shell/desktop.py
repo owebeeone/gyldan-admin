@@ -123,7 +123,7 @@ class _Tab:
     tool: ToolDef | None
     context: Any
     taps: list[Any] = field(default_factory=list)
-    root: rt.Root | None = None
+    root: rt.QtRoot | None = None
     widget: QWidget | None = None
 
 

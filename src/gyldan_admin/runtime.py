@@ -15,13 +15,13 @@ from typing import Any
 
 from grip_core import GripContext
 from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
-from pyrolyze.runtime import ExternalStoreRef, RenderContext, dirtyof
+from pyrolyze.runtime import ExternalStoreRef
 from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import QApplication, QWidget
-from pyrolyze_qt6.native_host import create_host, reconcile_window_content
+from pyrolyze_qt6.native_host import QtRoot
+from pyrolyze_qt6.native_host import mount_root as _mount_root
 
 __all__ = [
-    "Root",
     "UiCtx",
     "define_grip",
     "grok",
@@ -227,58 +227,30 @@ def ui_ctx(context: GripContext | None = None) -> UiCtx:
     return UiCtx(context or main)
 
 
-class Root:
-    """One mounted PyRolyze root component and the native widget it owns."""
+def mount_root(component: Any, *args: Any, after: Callable[[QWidget], None] | None = None) -> QtRoot:
+    """Mount ``component(*args)`` as its own root (``pyrolyze_qt6.native_host.mount_root``).
 
-    def __init__(self, component: Any, args: tuple[Any, ...], after: Callable[[QWidget], None] | None) -> None:
-        self._component = component
-        self._args = args
-        self._after = after
-        self._host = create_host()
-        self._ctx = RenderContext()
-        self._closed = False
-        self._ctx.set_flush_poster(self._post_flush)
-        self._ctx.mount(self._render)
-        self._reconcile()
-
-    @property
-    def widget(self) -> QWidget:
-        return self._host.root_widget
-
-    def _render(self) -> None:
-        self._component._pyrolyze_meta._func(self._ctx, dirtyof(), *self._args)
-
-    def _reconcile(self) -> None:
-        reconcile_window_content(self._host, self._ctx.committed_ui())
-        if self._after is not None and self._host.root_widget is not None:
-            self._after(self._host.root_widget)
-
-    def _post_flush(self, callback: Callable[[], None]) -> None:
-        def run() -> None:
-            if self._closed:
-                return
-            callback()
-            self._reconcile()
-
-        ui_post(run)
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            self._ctx.close_app_contexts()
-        except Exception:
-            traceback.print_exc()
-
-
-def mount_root(component: Any, *args: Any, after: Callable[[QWidget], None] | None = None) -> Root:
-    """Mount ``component(*args)`` as its own root.
-
-    ``after(root_widget)`` runs after every reconcile. Tools use it to wire the
-    native signals and item models the declarative layer does not cover.
+    ``after(root_widget)`` runs after the first reconcile and after the
+    reconcile that follows each flush. Tools use it to wire the native signals
+    and item models the declarative layer does not cover.
     """
-    return Root(component, args, after)
+    root = _mount_root(component, *args)
+    if after is None:
+        return root
+
+    def run_after() -> None:
+        if not root.closed and root.widget is not None:
+            after(root.widget)
+
+    def post_flush(flush: Callable[[], None]) -> None:
+        # The poster runs callbacks in posting order: this follows the flush
+        # and its reconcile.
+        root.post_flush(flush)
+        root.poster.post(run_after)
+
+    root.context.set_flush_poster(post_flush)
+    run_after()
+    return root
 
 
 _closers: list[Callable[[], None]] = []

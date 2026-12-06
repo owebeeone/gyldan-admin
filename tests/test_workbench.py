@@ -247,7 +247,6 @@ def test_console_view_submits_declaratively(bench):
         pump(app, lambda: output.toPlainText() == ctx.get(CONSOLE), message="transcript shown")
     finally:
         root.close()
-        root.widget.deleteLater()
 
 
 def test_console_input_keeps_the_cursor_and_undo_while_typing(bench):
@@ -306,7 +305,6 @@ def test_rows_table_settings_are_declared(bench):
         assert not view.showGrid() and not view.wordWrap()
     finally:
         root.close()
-        root.widget.deleteLater()
 
 
 def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
@@ -460,5 +458,4 @@ def test_a_grip_published_from_worker_threads_renders_on_the_qt_thread(bench):
     finally:
         stop()
         root.close()
-        root.widget.deleteLater()
         context.unregister_tap(tap)
