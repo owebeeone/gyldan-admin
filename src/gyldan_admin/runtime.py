@@ -146,11 +146,13 @@ def _drain(timeout: float = 5.0) -> None:
 
 
 class UiCtx:
-    """A grip context view whose change notifications arrive on the Qt thread.
+    """A grip context view for components and native code.
 
-    Taps and grip's own parameter delivery publish from worker threads. PyRolyze
-    must only be told about a change on the UI thread, so every component reads
-    its grips through one of these.
+    Taps and grip's own parameter delivery publish from worker threads.
+    Components read grips through :meth:`lookup_grip`; PyRolyze moves an
+    off-thread change to the Qt thread through the root's flush poster.
+    Native code outside any root uses :meth:`watch`, which posts each change
+    to the Qt thread itself.
     """
 
     def __init__(self, context: GripContext) -> None:
@@ -183,20 +185,22 @@ class UiCtx:
         return stop
 
     def lookup_grip(self, grip: Any) -> ExternalStoreRef:
+        """The grip as a PyRolyze store.
+
+        Notifications go straight to PyRolyze: from another thread it posts
+        them through the root's flush poster, which runs on the Qt thread.
+        """
         drip = self.drip(grip)
 
         def subscribe(listener: Callable[[], None]) -> Callable[[], None]:
             state = {"first": True, "live": True}
 
-            def notify() -> None:
-                if state["live"]:
-                    listener()
-
             def on_change(_value: object) -> None:
                 if state["first"]:
                     state["first"] = False
                     return
-                ui_post(notify)
+                if state["live"]:
+                    listener()
 
             unsubscribe = drip.subscribe_priority(on_change)
 

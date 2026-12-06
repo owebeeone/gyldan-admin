@@ -3,29 +3,49 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
+from typing import Any
 
 from grip_pyrolyze import use_grip
-from pyrolyze.api import pyrolyze
+from pyrolyze.api import pyrolyze, use_state
 from PySide6.QtCore import QMargins
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
-from gyldan_admin.data.grips import CONSOLE_BUSY, CONSOLE_CMD
+from gyldan_admin.data.grips import CONSOLE, CONSOLE_BUSY, CONSOLE_CMD
 from gyldan_admin.widgets.fmt import GROW, GROW_H, call
+
+
+def _submit(cmd: Any, set_draft: Callable[[Any], None]) -> None:
+    """Run the input line and clear it.
+
+    The functional update hands over the latest typed text even when Enter
+    arrives before the edit has re-rendered.
+    """
+
+    def take(line: str) -> str:
+        call(cmd, "submit", line)
+        return ""
+
+    set_draft(take)
 
 
 @pyrolyze
 def console_view(env) -> None:
     ctx = env.ctx
+    transcript = use_grip(CONSOLE, ctx)
     busy = use_grip(CONSOLE_BUSY, ctx)
     cmd = use_grip(CONSOLE_CMD, ctx)
+    draft, set_draft = use_state("")
+    submit = partial(_submit, cmd, set_draft)
     with Qt.CQWidget(objectName="surface"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 10, 10, 10), spacing=8):
-            Qt.CQPlainTextEdit(objectName="console-output", readOnly=True, sizePolicy=GROW)
+            Qt.CQPlainTextEdit(objectName="console-output", readOnly=True, sizePolicy=GROW, plainText=transcript)
             with Qt.CQWidget():
                 with Qt.CQHBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=8):
                     Qt.CQLabel("…" if busy else "❯", objectName="brand")
-                    Qt.CQLineEdit(objectName="console-input", sizePolicy=GROW_H,
-                                  placeholderText="rows('Loan')   ·   Enter to run, ↑ ↓ for history")
-                    Qt.CQPushButton("Run", objectName="console-run")
+                    Qt.CQLineEdit(objectName="console-input", sizePolicy=GROW_H, text=draft,
+                                  placeholderText="rows('Loan')   ·   Enter to run, ↑ ↓ for history",
+                                  on_textChanged=set_draft, on_returnPressed=submit)
+                    Qt.CQPushButton("Run", on_clicked=submit)
                     Qt.CQPushButton("Clear", objectName="ghost", on_clicked=partial(call, cmd, "clear"))

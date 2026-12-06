@@ -28,7 +28,7 @@ import io
 import threading
 from collections.abc import Mapping
 from contextlib import aclosing
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -599,6 +599,24 @@ _BANNER = (
 )
 
 
+@dataclass
+class InputHistory:
+    """Lines submitted to a console, recalled with up and down as in a terminal."""
+
+    lines: list[str] = field(default_factory=list)
+    at: int = 0
+
+    def add(self, line: str) -> None:
+        if line and (not self.lines or self.lines[-1] != line):
+            self.lines.append(line)
+        self.at = len(self.lines)
+
+    def step(self, delta: int) -> str:
+        """Move ``delta`` lines back (negative) or forward and return the line there."""
+        self.at = max(0, min(len(self.lines), self.at + delta))
+        return self.lines[self.at] if self.at < len(self.lines) else ""
+
+
 class ConsoleTap(StateTap):
     """A Python REPL bound to the workspace target through a read-only session.
 
@@ -611,6 +629,7 @@ class ConsoleTap(StateTap):
         self._sessions = sessions
         self._interpreter = code.InteractiveInterpreter({})
         self._run_lock = threading.Lock()
+        self.history = InputHistory()
 
     def on_attach(self, home_context: Any) -> None:
         super().on_attach(home_context)
@@ -626,6 +645,7 @@ class ConsoleTap(StateTap):
         self.put({CONSOLE: self.value(CONSOLE) + note})
 
     def submit(self, source: str) -> None:
+        self.history.add(source)
         source = source.rstrip()
         if not source:
             return

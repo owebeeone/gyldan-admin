@@ -122,27 +122,34 @@ add_entry(MYTOOL_PLUGIN, AdminPlugin(name="My tool", tools={
 
 Then import it in `gyldan_admin/plugins/__init__.py`.
 
-## Working around the rc1 releases
+## Working around the current releases
 
-Built against `grip-pyrolyze 0.1.0rc1`, `grip-core-py 0.1.0rc1`,
-`pyrolyze-qt6 0.1.0rc1` and `pyrolyze 0.1.0rc3` (the version rc1 requires).
-These shaped the code:
+Built against `pyrolyze 0.1.0rc4`, `pyrolyze-qt6 0.1.0rc3`,
+`grip-pyrolyze 0.1.0rc1` and `grip-core-py 0.1.0rc1`. These shaped the code:
 
-- Splitters, tab widgets and docks cannot hold children declaratively, so the
-  frame is native Qt and each pane is a separate PyRolyze root.
-- Only four widget events exist (button click, action trigger, combo text,
-  line-edit text). Row double-click, Enter in the console and input history are
-  wired natively in each tool's `native` hook after reconcile.
-- A grip change delivered off the Qt thread can stall PyRolyze's scheduler, so
-  components read grips through `runtime.UiCtx`, which re-posts every
-  notification to the Qt thread.
+- The frame is native Qt and each pane is a separate PyRolyze root. Splitters
+  and tab widgets take declared children at rc3, but the shell moves tabs
+  natively by drag, and a declared tab order replaces a native move at the
+  next update. A tab bar's `tabMoved` has no declared event, and a splitter's
+  sizes reset when a declared child is added.
+- Enter and **Run** in the console, the transcript and clearing the input
+  are declared. A declared `text` is not checked against the live
+  `QLineEdit`, so an edit and Enter in the same event-loop turn leave the
+  line in place. Typing re-renders between keys, so the line clears in use.
+- What has no declarative form is wired in each tool's `native` hook after
+  reconcile: input history keys and following the console output, and the
+  table's item model, header settings and row double-click.
+- Components read grips through `runtime.UiCtx`. A change delivered off the
+  Qt thread reaches PyRolyze directly, and PyRolyze posts it through the
+  root's flush poster. `UiCtx.watch`, for native code outside any root,
+  posts each change to the Qt thread itself.
 - `AsyncTap` starts a fetch only when the calling thread has a running asyncio
   loop, and GRIP can deliver a parameter change from its own thread. The
   runtime makes Qt's event loop the running loop of the Qt thread, and the
   taps hand `produce` to that thread. An async tap also does nothing until its
   grip has a consumer, so the workspace keeps one on the catalog inventory.
-- Per-child stretch passed through `mount(Qt.mounts.widget(stretch=N))` is
-  dropped. Views use the shared size policies in `widgets/fmt.py` instead.
+- Per-child stretch passed through `mount(Qt.mounts.widget(stretch=N))` was
+  dropped at `pyrolyze-qt6 0.1.0rc1` and has not been re-tested. Views use the shared size policies in `widgets/fmt.py` instead.
 - `use_grip` needs an explicit context, and components are imported by
   absolute path.
 

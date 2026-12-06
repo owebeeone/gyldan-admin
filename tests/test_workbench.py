@@ -9,7 +9,9 @@ import sys
 import time
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QTableView
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QPushButton, QTableView
 
 import gyldan_admin  # noqa: F401 - installs the compiler import hook
 from gyldan_admin.data import sample
@@ -41,6 +43,12 @@ def bench(tmp_path_factory):
     yield app, desktop, catalog, state
     desktop.close()
     rt.shutdown()
+
+
+def type_line(app, field, text):
+    """Edit a line as typing does: the edit re-renders before the next key arrives."""
+    field.setText(text)
+    app.processEvents()
 
 
 def tabs(desktop, tool_id):
@@ -192,10 +200,83 @@ def test_console_evaluates_against_the_target(bench):
     desktop.open_tool(ToolLink("console"))
     (tab,) = tabs(desktop, "console")
     field = tab.widget.findChild(QLineEdit, "console-input")
-    field.setText("len(rows('Borrower'))")
+    type_line(app, field, "len(rows('Borrower'))")
     field.returnPressed.emit()
     pump(app, lambda: UiCtx(tab.context).get(CONSOLE).rstrip().endswith("\n8"), message="console result")
-    assert field.text() == ""
+    pump(app, lambda: field.text() == "", message="input cleared")
+    output = tab.widget.findChild(QPlainTextEdit, "console-output")
+    pump(app, lambda: output.toPlainText() == UiCtx(tab.context).get(CONSOLE), message="transcript shown")
+    QApplication.sendEvent(field, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
+    assert field.text() == "len(rows('Borrower'))"  # Up recalls the last line
+    field.clear()
+
+
+def test_console_view_submits_declaratively(bench):
+    """Enter and Run submit, the transcript shows and the input clears with no native hook."""
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import CONSOLE
+    from gyldan_admin.plugin_api import TabEnv, ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("console"))
+    (tab,) = tabs(desktop, "console")
+    ctx = UiCtx(tab.context)
+    root = rt.mount_root(tab.tool.view, TabEnv(tab.record.id, tab.record.tool_id, ctx))
+    try:
+        field = root.widget.findChild(QLineEdit, "console-input")
+        output = root.widget.findChild(QPlainTextEdit, "console-output")
+        run = next(button for button in root.widget.findChildren(QPushButton) if button.text() == "Run")
+        type_line(app, field, "40 + 2")
+        field.returnPressed.emit()
+        pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n42"), message="Enter result")
+        pump(app, lambda: field.text() == "", message="input cleared after Enter")
+        type_line(app, field, "6 * 7 + 1")
+        run.click()
+        pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n43"), message="Run result")
+        pump(app, lambda: field.text() == "", message="input cleared after Run")
+        pump(app, lambda: output.toPlainText() == ctx.get(CONSOLE), message="transcript shown")
+    finally:
+        root.close()
+        root.widget.deleteLater()
+
+
+@pytest.mark.xfail(strict=True, reason="pyrolyze-qt6 0.1.0rc3 does not re-check QLineEdit.text against the "
+                   "live widget (plan slice 3a), so an edit and Enter in the same event-loop turn leave the line")
+def test_console_clears_an_edit_submitted_in_the_same_turn(bench):
+    from gyldan_admin.data.grips import CONSOLE
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("console"))
+    (tab,) = tabs(desktop, "console")
+    field = tab.widget.findChild(QLineEdit, "console-input")
+    field.setText("3 * 3")
+    field.returnPressed.emit()
+    try:
+        pump(app, lambda: UiCtx(tab.context).get(CONSOLE).rstrip().endswith("\n9"), message="console result")
+        pump(app, lambda: field.text() == "", timeout=2.0, message="input cleared")
+    finally:
+        field.clear()
+
+
+def test_rows_table_settings_are_declared(bench):
+    from PySide6.QtWidgets import QAbstractItemView
+
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.widgets.rows_ui import rows_panel
+
+    root = rt.mount_root(rows_panel, rt.ui_ctx(), "declared")
+    try:
+        view = root.widget.findChild(QTableView, "rows-table")
+        assert view.selectionBehavior() == QAbstractItemView.SelectionBehavior.SelectRows
+        assert view.selectionMode() == QAbstractItemView.SelectionMode.SingleSelection
+        assert view.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
+        assert not view.showGrid() and not view.wordWrap()
+    finally:
+        root.close()
+        root.widget.deleteLater()
 
 
 def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
@@ -308,3 +389,46 @@ def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
         cmd.select_handle("main")
     pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == main.id, message="schema back on main")
     desktop.close_tab(tool.record.id)
+
+
+def test_a_grip_published_from_worker_threads_renders_on_the_qt_thread(bench):
+    import threading
+
+    from grip_core import create_atom_value_tap
+    from PySide6.QtWidgets import QLabel
+
+    from gyldan_admin import runtime as rt
+    from probe_views import grip_probe
+
+    app = bench[0]
+    grip = rt.define_grip("Test.WorkerCounter", 0)
+    tap = create_atom_value_tap(grip, initial=0)
+    context = rt.main.get_or_create_child_context("test:worker-counter")
+    context.register_tap(tap)
+    ctx = rt.UiCtx(context)
+    notified: set[int] = set()
+    stop = ctx.drip(grip).subscribe_priority(lambda _value: notified.add(threading.get_ident()))
+    renders: list = []
+    root = rt.mount_root(grip_probe, ctx, grip, renders)
+    count = 300
+
+    def publish() -> None:
+        for value in range(1, count + 1):
+            tap.set(value)
+
+    try:
+        workers = [threading.Thread(target=publish) for _ in range(3)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        label = root.widget if isinstance(root.widget, QLabel) else root.widget.findChild(QLabel, "probe")
+        pump(app, lambda: label.text() == str(count), message="the last published value")
+        qt_thread = threading.get_ident()
+        assert notified - {qt_thread}  # GRIP did notify from the workers
+        assert {thread for thread, _value in renders} == {qt_thread}
+    finally:
+        stop()
+        root.close()
+        root.widget.deleteLater()
+        context.unregister_tap(tap)

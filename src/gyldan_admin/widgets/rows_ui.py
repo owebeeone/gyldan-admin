@@ -8,6 +8,7 @@ from functools import partial
 from grip_pyrolyze import use_grip
 from pyrolyze.api import pyrolyze
 from PySide6.QtCore import QMargins
+from PySide6.QtWidgets import QAbstractItemView
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import ROWS, ROWS_CMD
@@ -42,4 +43,7 @@ def rows_panel(ctx, heading: str) -> None:
                                     on_clicked=partial(call, cmd, "resume"))
             if rows.state == "error" or (rows.message != "" and rows.state == "idle"):
                 Qt.CQLabel(rows.message, objectName="error pad" if rows.state == "error" else "muted pad", wordWrap=True)
-            Qt.CQTableView(objectName="rows-table", alternatingRowColors=False, sizePolicy=GROW)
+            Qt.CQTableView(objectName="rows-table", alternatingRowColors=False, sizePolicy=GROW,
+                           selectionBehavior=QAbstractItemView.SelectionBehavior.SelectRows,
+                           selectionMode=QAbstractItemView.SelectionMode.SingleSelection,
+                           editTriggers=QAbstractItemView.EditTrigger.NoEditTriggers, showGrid=False, wordWrap=False)
