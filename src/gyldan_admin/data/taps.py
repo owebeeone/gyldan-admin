@@ -432,7 +432,6 @@ class QueryControl(RowsControl):
         spec = QuerySpec(str(params.get("concept", "")), str(params.get("filter", "")), str(params.get("follow", "")))
         super().__init__(rows, {QUERY: spec, QUERY_ERROR: ""}, home_params=(SCHEMA,))
         self._tab_id = tab_id
-        self.initial = spec
 
     def _edit(self, **changes: str) -> None:
         spec = replace(self.value(QUERY), **changes)
