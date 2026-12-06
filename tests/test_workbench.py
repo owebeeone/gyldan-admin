@@ -220,6 +220,26 @@ def test_query_filter_takes_typed_keys(bench):
         desktop.close_tab(tab.record.id)
 
 
+def test_catalog_directory_takes_typed_keys(bench):
+    """Each keystroke re-renders the catalog view; the declared path must keep the typed text."""
+    from PySide6.QtTest import QTest
+
+    app, desktop, _catalog, _state = bench
+    (tab,) = tabs(desktop, "catalog")
+    field = next(item for item in tab.widget.findChildren(QLineEdit) if item.placeholderText() == "Catalog directory")
+    original = field.text()
+    field.setCursorPosition(len(original))
+    try:
+        for key in "xyz":
+            QTest.keyClick(field, key)
+            settle(app)
+        assert field.text() == original + "xyz"
+    finally:
+        for _ in "xyz":
+            QTest.keyClick(field, Qt.Key.Key_Backspace)
+            settle(app)
+
+
 def test_console_evaluates_against_the_target(bench):
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import ToolLink

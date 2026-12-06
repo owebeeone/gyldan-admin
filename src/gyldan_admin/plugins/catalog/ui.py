@@ -19,6 +19,10 @@ NO_MARGIN = QMargins(0, 0, 0, 0)
 NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
 
 
+def _typed(set_edit, path: str, text: str) -> None:
+    set_edit((path, text))
+
+
 def _pick(pick, cmd) -> None:
     if callable(pick) and cmd is not None:
         pick(cmd.open)
@@ -48,7 +52,10 @@ def catalog_view(env) -> None:
     schema = use_grip(SCHEMA, ctx)
     open_tool = use_grip(DESKTOP_OPEN_TOOL, ctx)
     pick = use_grip(DESKTOP_PICK_DIRECTORY, ctx)
-    draft, set_draft = use_state(catalog.path)
+    # The typed path, tagged with the catalog path it was typed over: when
+    # another path is opened, the field shows that path again.
+    edit, set_edit = use_state((catalog.path, catalog.path))
+    draft = edit[1] if edit[0] == catalog.path else catalog.path
     selected, set_selected = use_state("")
     shown = schema.concept(selected)
     user_concepts = tuple(concept for concept in schema.concepts if not concept.builtin)
@@ -57,8 +64,9 @@ def catalog_view(env) -> None:
         with Qt.CQWidget(objectName="surface"):
             with Qt.CQVBoxLayout(contentsMargins=QMargins(12, 10, 12, 12), spacing=6):
                 Qt.CQLabel("CATALOG", objectName="section")
-                Qt.CQLineEdit(text=catalog.path, placeholderText="Catalog directory", objectName="mono",
-                              on_textChanged=set_draft, toolTip="A directory holding Gyldan databases")
+                Qt.CQLineEdit(text=draft, placeholderText="Catalog directory", objectName="mono",
+                              on_textChanged=partial(_typed, set_edit, catalog.path),
+                              toolTip="A directory holding Gyldan databases")
                 with Qt.CQWidget():
                     with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=6):
                         Qt.CQPushButton("Open", objectName="primary", on_clicked=partial(call, cmd, "open", draft))
