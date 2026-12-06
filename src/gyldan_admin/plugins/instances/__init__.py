@@ -6,7 +6,6 @@ from ...data import service
 from ...data.taps import instances_taps
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from ...widgets.table import bind_rows_table
 from .ui import instances_view
 
 INSTANCES_PLUGIN = define_grip("Instances.Plugin", value_type=object)
@@ -20,7 +19,7 @@ add_entry(INSTANCES_PLUGIN, AdminPlugin(
             description="Live table of one concept's instances",
             title=lambda params: str(params.get("concept") or "Instances"),
             tab_taps=lambda tab_id, params, transient: instances_taps(service.sessions, str(params.get("concept", ""))),
-            native=bind_rows_table, reuse="match",
+            reuse="match",
         ),
     },
 ))

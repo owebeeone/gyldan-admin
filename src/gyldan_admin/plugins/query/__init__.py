@@ -6,7 +6,6 @@ from ...data import service
 from ...data.taps import query_taps
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from ...widgets.table import bind_rows_table
 from .ui import query_view
 
 QUERY_PLUGIN = define_grip("Query.Plugin", value_type=object)
@@ -26,7 +25,6 @@ add_entry(QUERY_PLUGIN, AdminPlugin(
             label="Query", glyph="⌕", role="stage", view=query_view, reuse="new", title=_title,
             description="Query editor with run-once and live watch",
             tab_taps=lambda tab_id, params, transient: query_taps(service.sessions, tab_id, params),
-            native=bind_rows_table,
         ),
     },
 ))

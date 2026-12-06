@@ -307,6 +307,46 @@ def test_rows_table_settings_are_declared(bench):
         root.close()
 
 
+def test_rows_table_wires_its_model_and_double_click_in_the_view(bench):
+    """Mounted with no native hook: on_mount attaches the model, a double-click
+    opens the inspector through the tab's DESKTOP_OPEN_TOOL, and on_unmount
+    releases the watches when the root closes."""
+    from grip_core import create_atom_value_tap
+
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import ROWS
+    from gyldan_admin.data.model import Cell, Row, RowSet
+    from gyldan_admin.plugin_api import DESKTOP_OPEN_TOOL, ToolLink
+    from gyldan_admin.widgets.rows_ui import rows_panel
+    from gyldan_admin.widgets.table import RowsModel
+
+    app = bench[0]
+    opened: list = []
+    rowset = RowSet(state="once", columns=("name",), raw_version=7,
+                    rows=(Row("u-1", "Loan", {"name": Cell("first", "string")}),
+                          Row("u-2", "Loan", {"name": Cell("second", "string")})))
+    context = rt.main.get_or_create_child_context("test:rows-panel")
+    taps = [create_atom_value_tap(ROWS, initial=rowset), create_atom_value_tap(DESKTOP_OPEN_TOOL, initial=opened.append)]
+    for tap in taps:
+        context.register_tap(tap)
+    ctx = rt.UiCtx(context)
+    root = rt.mount_root(rows_panel, ctx, "wired")
+    try:
+        view = root.widget.findChild(QTableView, "rows-table")
+        model = view.model()
+        assert isinstance(model, RowsModel)
+        pump(app, lambda: model.rowCount() == 2, message="rows in the model")
+        view.doubleClicked.emit(model.index(1, 0))
+        pump(app, lambda: opened, message="inspector opened")
+        assert opened == [ToolLink("inspector", {"uuid": "u-2"}, {"version": 7})]
+        assert ctx.drip(ROWS).has_subscribers()
+    finally:
+        root.close()
+        assert not ctx.drip(ROWS).has_subscribers()
+        for tap in taps:
+            context.unregister_tap(tap)
+
+
 def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
     import asyncio
 

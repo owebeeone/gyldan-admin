@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QHeaderView, QTableView, QWidget
 
 from ..data.grips import ROWS
 from ..data.model import ABSENT, Row, RowSet, short
-from ..plugin_api import DESKTOP_OPEN_TOOL, DESKTOP_THEME, TabEnv, ToolLink, intent
+from ..plugin_api import DESKTOP_THEME, ToolLink
 from ..shell.theme import palette
 
 FIXED_COLUMNS = ("", "concept")  # label, concept
@@ -40,6 +40,7 @@ class RowsModel(QAbstractTableModel):
         self._flash.setInterval(FLASH_MS)
         self._flash.timeout.connect(self._clear_flash)
         self.rowset = RowSet()
+        self.watches: list[Any] = []  # stops for the grip watches feeding the model
 
     def set_theme(self, name: str) -> None:
         self._colors = palette(name)
@@ -173,12 +174,8 @@ class RowsModel(QAbstractTableModel):
         return None
 
 
-def bind_rows_table(root: QWidget, env: TabEnv, name: str = "rows-table") -> None:
-    """Attach the rows model to the declared table view. Safe to call on every reconcile."""
-    view = root.findChild(QTableView, name)
-    if view is None or view.property("rowsBound"):
-        return
-    view.setProperty("rowsBound", True)
+def attach_rows_model(ctx: Any, view: QTableView) -> None:
+    """``on_mount`` of the declared table: give it a rows model fed by the tab's grips."""
     model = RowsModel(view)
     view.setModel(model)
     view.verticalHeader().setVisible(False)
@@ -189,26 +186,33 @@ def bind_rows_table(root: QWidget, env: TabEnv, name: str = "rows-table") -> Non
     header.setDefaultSectionSize(150)
     header.setHighlightSections(False)
 
-    def inspect(index: QModelIndex) -> None:
-        row = model.row(index.row())
-        if row is None:
-            return
-        cell = model.cell(index)
-        uuid = cell.ref if cell is not None and cell.kind == "ref" else row.uuid
-        # The inspection starts at the version displayed when the row was chosen.
-        intent(DESKTOP_OPEN_TOOL)(ToolLink("inspector", {"uuid": uuid}, {"version": model.rowset.raw_version}))
-
     def fit() -> None:
         view.resizeColumnsToContents()
         for column in range(model.columnCount()):
             view.setColumnWidth(column, max(90, min(320, view.columnWidth(column) + 18)))
 
     model.columns_reset.connect(fit, Qt.ConnectionType.QueuedConnection)
-    view.doubleClicked.connect(inspect)
-    stops = [env.ctx.watch(ROWS, model.set_rows), env.ctx.watch(DESKTOP_THEME, model.set_theme)]
+    model.watches = [ctx.watch(ROWS, model.set_rows), ctx.watch(DESKTOP_THEME, model.set_theme)]
 
-    def release(*_args: Any) -> None:
-        for stop in stops:
+
+def release_rows_model(view: QTableView) -> None:
+    """``on_unmount`` of the declared table: stop the model's grip watches."""
+    model = view.model()
+    if isinstance(model, RowsModel):
+        for stop in model.watches:
             stop()
+        model.watches = []
 
-    view.destroyed.connect(release)
+
+def inspect_row(open_tool: Any, index: QModelIndex) -> None:
+    """``on_doubleClicked``: inspect the row, or the target of a reference cell,
+    at the version the table showed."""
+    model = index.model()
+    if not isinstance(model, RowsModel) or not callable(open_tool):
+        return
+    row = model.row(index.row())
+    if row is None:
+        return
+    cell = model.cell(index)
+    uuid = cell.ref if cell is not None and cell.kind == "ref" else row.uuid
+    open_tool(ToolLink("inspector", {"uuid": uuid}, {"version": model.rowset.raw_version}))

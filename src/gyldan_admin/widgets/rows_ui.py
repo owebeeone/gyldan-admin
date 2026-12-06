@@ -12,17 +12,19 @@ from PySide6.QtWidgets import QAbstractItemView
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import ROWS, ROWS_CMD
-from gyldan_admin.plugin_api import DESKTOP_THEME
+from gyldan_admin.plugin_api import DESKTOP_OPEN_TOOL, DESKTOP_THEME
 from gyldan_admin.shell.theme import palette
 from gyldan_admin.widgets.fmt import GROW, GROW_H, call, chip_style, plural, rows_chip
+from gyldan_admin.widgets.table import attach_rows_model, inspect_row, release_rows_model
 
 
 @pyrolyze
 def rows_panel(ctx, heading: str) -> None:
-    """A status line (how these rows were produced) above the native table."""
+    """A status line (how these rows were produced) above the table and its native item model."""
     rows = use_grip(ROWS, ctx)
     cmd = use_grip(ROWS_CMD, ctx)
     theme = use_grip(DESKTOP_THEME, ctx)
+    open_tool = use_grip(DESKTOP_OPEN_TOOL, ctx)
     chip = rows_chip(rows)
     with Qt.CQWidget(objectName="surface", sizePolicy=GROW):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=0):
@@ -46,4 +48,6 @@ def rows_panel(ctx, heading: str) -> None:
             Qt.CQTableView(objectName="rows-table", alternatingRowColors=False, sizePolicy=GROW,
                            selectionBehavior=QAbstractItemView.SelectionBehavior.SelectRows,
                            selectionMode=QAbstractItemView.SelectionMode.SingleSelection,
-                           editTriggers=QAbstractItemView.EditTrigger.NoEditTriggers, showGrid=False, wordWrap=False)
+                           editTriggers=QAbstractItemView.EditTrigger.NoEditTriggers, showGrid=False, wordWrap=False,
+                           on_mount=partial(attach_rows_model, ctx), on_unmount=release_rows_model,
+                           on_doubleClicked=partial(inspect_row, open_tool))
