@@ -58,11 +58,11 @@ The plugin architecture follows the Gryth contract used by the React apps
 
 ```
 gyldan_admin/
-  runtime.py      the one grip registry and Grok, the Qt-thread bridge, PyRolyze root mounting
+  runtime.py      the one grip registry and Grok, the asyncio loop on the Qt thread, PyRolyze root mounting
   plugin_api.py   ToolDef, AdminPlugin, the plugin registry grip, shell intent grips
   shell/          the window manager: areas, tabs, per-tab contexts, the desktop document, themes
   chrome.py       header, tool rail, status strip, welcome page (composition-level surfaces)
-  data/           the only code that talks to Gyldan: worker, display model, grips, taps, sample
+  data/           the only code that talks to Gyldan: Gyldan calls, display model, grips, taps, sample
   widgets/        the native results table and the shared results panel
   plugins/        catalog, handles, query, instances, inspector, console
   main.py         composition root
@@ -84,11 +84,25 @@ gyldan_admin/
   references: tabs with their params, area sizes, theme, and the catalog and
   target. Taps, contexts and widgets are rebuilt from it. A tab whose plugin is
   missing restores as a placeholder.
-- **Taps turn live queries into values.** `LiveSelectionTap` runs
-  `graph.watch_selection` on a worker with its own read-only session and change
-  handle, applies each delta to its rows by UUID, and publishes an immutable
-  `RowSet`. A delta whose base is not the applied version restarts from a fresh
-  snapshot. `SchemaTap` is the same pattern over concepts and properties.
+- **Data comes through GRIP's async taps.** They run on one asyncio loop, which
+  is Qt's own event loop (`PySide6.QtAsyncio`), so tap coroutines run and
+  publish on the Qt thread. Blocking Gyldan calls go through
+  `asyncio.to_thread`.
+  - `AsyncStreamMultiTap` carries everything that keeps delivering: `RowsTap`,
+    `SchemaTap` and `HandlesTap`. Each is an async generator of values keyed by
+    a request key. `RowsTap` awaits `graph.watch_selection` with its own
+    read-only session and change handle, applies each delta to its rows by
+    UUID, and yields an immutable `RowSet`. A delta whose base is not the
+    applied version starts again from a fresh snapshot. A new key (another
+    target, a new run) or the last consumer leaving cancels the stream, which
+    closes its session.
+  - `AsyncTap` carries one answer per request: `CatalogListTap` (the
+    inventory) and `InspectionTap` (an object through one fixed view). A result
+    overtaken by a newer request is dropped.
+  - Small state taps hold what the operator chose (the target, a query draft,
+    the console transcript) and carry the command objects that views call.
+    Stop, resume, follow and back are method calls on those, which bump the
+    request key of the async tap behind them.
 - **Rendering.** Each tool view is its own PyRolyze root mounted in a native
   tab widget. Large tables are one native item model on a declared
   `CQTableView`, not rows of widgets.
@@ -122,6 +136,11 @@ These shaped the code:
 - A grip change delivered off the Qt thread can stall PyRolyze's scheduler, so
   components read grips through `runtime.UiCtx`, which re-posts every
   notification to the Qt thread.
+- `AsyncTap` starts a fetch only when the calling thread has a running asyncio
+  loop, and GRIP can deliver a parameter change from its own thread. The
+  runtime makes Qt's event loop the running loop of the Qt thread, and the
+  taps hand `produce` to that thread. An async tap also does nothing until its
+  grip has a consumer, so the workspace keeps one on the catalog inventory.
 - Per-child stretch passed through `mount(Qt.mounts.widget(stretch=N))` is
   dropped. Views use the shared size policies in `widgets/fmt.py` instead.
 - `use_grip` needs an explicit context, and components are imported by

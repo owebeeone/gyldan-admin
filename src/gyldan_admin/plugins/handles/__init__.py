@@ -17,7 +17,7 @@ add_entry(HANDLES_PLUGIN, AdminPlugin(
         "handles": ToolDef(
             label="Handles", glyph="⑂", role="explorer", view=handles_view, reuse="single",
             description="Handle tree with parents and committed versions",
-            tab_taps=lambda tab_id, params, transient: [HandlesTap(service.worker)],
+            tab_taps=lambda tab_id, params, transient: [HandlesTap(service.sessions)],
         ),
     },
 ))

@@ -27,7 +27,7 @@ add_entry(INSPECTOR_PLUGIN, AdminPlugin(
                 f"{params.get('label') or str(params.get('uuid', ''))[:8] or 'Inspector'}"
                 f"{'  · kept' if params.get('keep') else ''}"
             ),
-            tab_taps=lambda tab_id, params, transient: [InspectionTap(service.worker, tab_id, params, transient)],
+            tab_taps=lambda tab_id, params, transient: [InspectionTap(service.sessions, tab_id, params, transient)],
             retarget=_retarget,
         ),
     },

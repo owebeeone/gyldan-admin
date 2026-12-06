@@ -1,6 +1,6 @@
 """End-to-end checks of the desktop against a real Shared catalog.
 
-One desktop is built for the module: the grip runtime and the Gyldan worker are
+One desktop is built for the module: the grip runtime and its asyncio loop are
 process-wide, as they are in the application.
 """
 
@@ -201,12 +201,12 @@ def test_console_evaluates_against_the_target(bench):
 def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
     import asyncio
 
-    from gyldan_admin.data import service
+    from gyldan_admin import runtime as rt
 
     app, desktop, _catalog, state = bench
 
     def watches():
-        return len(asyncio.all_tasks(service.worker._loop))
+        return len(asyncio.all_tasks(rt.loop()))
 
     pump(app, lambda: watches() == 3, message="schema, instances and query watches")
     for tab in tabs(desktop, "query") + tabs(desktop, "instances"):

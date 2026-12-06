@@ -1,1 +1,1 @@
-"""Gyldan access for the Workbench: worker, display model, grips and taps."""
+"""Gyldan access for the Workbench: Gyldan calls, display model, grips and taps."""

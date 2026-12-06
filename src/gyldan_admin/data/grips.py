@@ -10,9 +10,10 @@ from __future__ import annotations
 
 
 from ..runtime import define_grip
-from .model import CatalogView, HandlesView, Inspection, QuerySpec, RowSet, SchemaView
+from .model import CatalogRequest, CatalogView, HandlesView, Inspection, QuerySpec, RowSet, SchemaView
 
 CATALOG = define_grip("Gyldan.Catalog", CatalogView())
+CATALOG_REQUEST = define_grip("Gyldan.Catalog.Request", CatalogRequest())
 CATALOG_CMD = define_grip("Gyldan.Catalog.Cmd", value_type=object)  # open, refresh, select, select_handle
 TARGET = define_grip("Gyldan.Target", value_type=object)  # model.Target | None
 SCHEMA = define_grip("Gyldan.Schema", SchemaView())

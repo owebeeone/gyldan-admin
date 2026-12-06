@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...data import service
-from ...data.taps import InstancesTap
+from ...data.taps import instances_taps
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
 from ...widgets.table import bind_rows_table
@@ -19,7 +19,7 @@ add_entry(INSTANCES_PLUGIN, AdminPlugin(
             label="Instances", glyph="☰", role="stage", view=instances_view, launcher=False,
             description="Live table of one concept's instances",
             title=lambda params: str(params.get("concept") or "Instances"),
-            tab_taps=lambda tab_id, params, transient: [InstancesTap(service.worker, str(params.get("concept", "")))],
+            tab_taps=lambda tab_id, params, transient: instances_taps(service.sessions, str(params.get("concept", ""))),
             native=bind_rows_table, reuse="match",
         ),
     },

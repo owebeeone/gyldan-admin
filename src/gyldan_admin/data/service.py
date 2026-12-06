@@ -1,14 +1,24 @@
-"""Starts the Gyldan worker and registers the root data taps."""
+"""Registers the root data taps and keeps the shared read sessions."""
 
 from __future__ import annotations
 
 from .. import runtime as rt
 from . import taps
-from .worker import Worker
+from .grips import CATALOG
+from .worker import Sessions
 
-worker = Worker()
-catalog_tap = taps.CatalogTap(worker)
-schema_tap = taps.SchemaTap(worker)
+sessions = Sessions()
+catalog_tap = taps.CatalogTap(sessions)
 rt.home.register_tap(catalog_tap)
-rt.home.register_tap(schema_tap)
-rt.at_shutdown(worker.close)
+rt.home.register_tap(taps.CatalogListTap(catalog_tap))
+rt.home.register_tap(taps.SchemaTap())
+rt.at_shutdown(sessions.close)
+
+
+def start() -> None:
+    """Keep the inventory wanted for the whole session, whichever tabs are open.
+
+    An async tap only works for a consumer, and the target is chosen from the
+    inventory, so the workspace itself consumes it.
+    """
+    rt.at_shutdown(rt.ui_ctx().watch(CATALOG, lambda _view: None))

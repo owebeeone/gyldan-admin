@@ -74,7 +74,7 @@ add_entry(CONSOLE_PLUGIN, AdminPlugin(
         "console": ToolDef(
             label="Console", glyph="❯", role="pulse", view=console_view, reuse="single",
             description="Python console on the selected database",
-            tab_taps=lambda tab_id, params, transient: [ConsoleTap(service.worker)],
+            tab_taps=lambda tab_id, params, transient: [ConsoleTap(service.sessions)],
             native=_bind,
         ),
     },

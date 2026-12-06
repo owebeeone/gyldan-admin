@@ -1,8 +1,9 @@
 """The only module that talks to Gyldan.
 
-Blocking provider calls and watches run here, off the UI thread. A watch owns
+Taps await the live query in ``deliveries`` on the application's asyncio loop
+and run the blocking calls here through ``asyncio.to_thread``. A live query owns
 its read-only session and change handle; one-shot reads share one read-only
-session per target. Results are converted to the plain values in ``model``
+session per database. Results are converted to the plain values in ``model``
 before they leave.
 """
 
@@ -12,8 +13,6 @@ import asyncio
 import threading
 import traceback
 from dataclasses import dataclass, field, replace
-from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import aclosing
 from typing import Any
 
@@ -71,42 +70,12 @@ def explain(error: BaseException) -> str:
     return f"{type(error).__name__}: {text}"
 
 
-class Watch:
-    """A running live query. ``stop`` is safe from any thread and idempotent."""
+class Sessions:
+    """The read-only session shared by one-shot reads, one per database."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
-        self._task: asyncio.Task | None = None
-        self._stopped = False
-
-    @property
-    def stopped(self) -> bool:
-        return self._stopped
-
-    def stop(self) -> None:
-        self._stopped = True
-        task = self._task
-        if task is not None:
-            self._loop.call_soon_threadsafe(task.cancel)
-
-
-class Worker:
     def __init__(self) -> None:
-        self._loop = asyncio.new_event_loop()
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gyldan-admin-read")
         self._sessions: dict[tuple[str, str], Any] = {}
         self._lock = threading.Lock()
-        self._thread = threading.Thread(target=self._run, name="gyldan-admin-watch", daemon=True)
-        self._thread.start()
-
-    def _run(self) -> None:
-        asyncio.set_event_loop(self._loop)
-        self._loop.run_forever()
-
-    # ---- one-shot reads -------------------------------------------------
-
-    def call(self, fn: Callable[..., Any], *args: Any) -> Future:
-        return self._pool.submit(fn, *args)
 
     def reader(self, target: Target):
         """The live read-only handle shared by one-shot reads on ``target``."""
@@ -123,126 +92,62 @@ class Worker:
         return self.reader(replace(target, handle="main"))
 
     def release(self, target: Target | None) -> None:
+        """Close the shared session of ``target``'s database. Blocking."""
         if target is None:
             return
         with self._lock:
             session = self._sessions.pop((target.path, target.database_id), None)
         if session is not None:
-            self._pool.submit(session.close)
-
-    # ---- watches --------------------------------------------------------
-
-    def watch(self, target: Target, selection: graph.Selection, params: dict | None,
-              on_delta: Callable[[Any, Any], None], on_error: Callable[[BaseException], None]) -> Watch:
-        """Run ``selection`` as a committed live query.
-
-        ``on_delta(delta, reader)`` runs on a worker thread for the first
-        snapshot (even an empty one) and for every later non-empty delta.
-
-        Change handles in gyldan 0.0.0a13 open only on ``main``. A child handle
-        is followed by polling its committed version and delivering a fresh
-        snapshot each time it advances.
-        """
-        watch = Watch(self._loop)
-
-        def start() -> None:
-            if not watch.stopped:
-                watch._task = self._loop.create_task(self._watch(watch, target, selection, params, on_delta, on_error))
-
-        self._loop.call_soon_threadsafe(start)
-        return watch
-
-    async def _watch(self, watch: Watch, target: Target, selection, params, on_delta, on_error) -> None:
-        database = None
-        try:
-            catalog = shared.Catalog(target.path)
-            database = await asyncio.to_thread(catalog.open, database_id=target.database_id, read_only=True)
-            reader = await asyncio.to_thread(resolve_handle, database, target.handle)
-            if target.handle != "main":
-                await self._poll(watch, reader, selection, params, on_delta)
-                return
-            async with catalog.open_changes(target.database_id, handle=target.handle, interval=0.5) as changes, \
-                    aclosing(graph.watch_selection(changes, reader, selection, params)) as deliveries:
-                async for delta in deliveries:
-                    if watch.stopped:
-                        break
-                    await asyncio.to_thread(on_delta, delta, reader)
-        except asyncio.CancelledError:
-            pass
-        except Exception as error:  # report to the tap; the worker keeps running
-            if not watch.stopped:
-                try:
-                    on_error(error)
-                except Exception:
-                    traceback.print_exc()
-        finally:
-            if database is not None:
-                await asyncio.to_thread(database.close)
-
-    async def _poll(self, watch: Watch, reader, selection, params, on_delta) -> None:
-        def changed(seen):
-            view = reader.snapshot(committed=True)
-            if view.get_version() == seen:
-                return None
-            found = graph.evaluate(view, selection, params)
-            return Snapshot(found.version, dict(found.records))
-
-        seen = None
-        while not watch.stopped:
-            snapshot = await asyncio.to_thread(changed, seen)
-            if snapshot is not None:
-                seen = snapshot.to_version
-                await asyncio.to_thread(on_delta, snapshot, reader)
-            await asyncio.sleep(POLL_SECONDS)
-
-    def every(self, seconds: float, fn: Callable[[], None], on_error: Callable[[BaseException], None]) -> Watch:
-        """Call ``fn`` on a worker thread now and every ``seconds`` until stopped or it raises."""
-        watch = Watch(self._loop)
-
-        async def run() -> None:
-            try:
-                while not watch.stopped:
-                    await asyncio.to_thread(fn)
-                    await asyncio.sleep(seconds)
-            except asyncio.CancelledError:
-                pass
-            except Exception as error:
-                if not watch.stopped:
-                    try:
-                        on_error(error)
-                    except Exception:
-                        traceback.print_exc()
-
-        def start() -> None:
-            if not watch.stopped:
-                watch._task = self._loop.create_task(run())
-
-        self._loop.call_soon_threadsafe(start)
-        return watch
+            session.close()
 
     def close(self) -> None:
-        """Stop every watch, wait for their sessions to close, then close the rest."""
         with self._lock:
             sessions = list(self._sessions.values())
             self._sessions.clear()
-
-        async def drain() -> None:
-            tasks = [task for task in asyncio.all_tasks(self._loop) if task is not asyncio.current_task()]
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-        try:
-            asyncio.run_coroutine_threadsafe(drain(), self._loop).result(timeout=5)
-        except Exception:
-            pass
-        self._pool.shutdown(wait=False, cancel_futures=True)
         for session in sessions:
             try:
                 session.close()
             except Exception:
-                pass
-        self._loop.call_soon_threadsafe(self._loop.stop)
+                traceback.print_exc()
+
+
+async def deliveries(target: Target, selection: graph.Selection, params: dict | None = None):
+    """Run ``selection`` as a committed live query and yield ``(delta, reader)``.
+
+    The first delivery is the whole result (even an empty one); later ones are
+    the non-empty deltas of ``graph.watch_selection``. The stream owns its
+    read-only session and change handle and closes them when it is closed.
+
+    Change handles in gyldan 0.0.0a13 open only on ``main``. A child handle is
+    followed by polling its committed version and yielding a fresh snapshot
+    each time it advances.
+    """
+    catalog = shared.Catalog(target.path)
+    database = await asyncio.to_thread(catalog.open, database_id=target.database_id, read_only=True)
+    try:
+        reader = await asyncio.to_thread(resolve_handle, database, target.handle)
+        if target.handle == "main":
+            async with catalog.open_changes(target.database_id, handle="main", interval=0.5) as changes,                     aclosing(graph.watch_selection(changes, reader, selection, params)) as deltas:
+                async for delta in deltas:
+                    yield delta, reader
+        else:
+            seen = None
+            while True:
+                snapshot = await asyncio.to_thread(_changed_snapshot, reader, selection, params, seen)
+                if snapshot is not None:
+                    seen = snapshot.to_version
+                    yield snapshot, reader
+                await asyncio.sleep(POLL_SECONDS)
+    finally:
+        await asyncio.to_thread(database.close)
+
+
+def _changed_snapshot(reader, selection, params, seen) -> Snapshot | None:
+    view = reader.snapshot(committed=True)
+    if view.get_version() == seen:
+        return None
+    found = graph.evaluate(view, selection, params)
+    return Snapshot(found.version, dict(found.records))
 
 
 # ---- conversions from provider objects to display values ---------------

@@ -23,6 +23,14 @@ class DbInfo:
 
 
 @dataclass(frozen=True)
+class CatalogRequest:
+    """Which directory to list. ``serial`` makes a refresh a new request."""
+
+    path: str = ""
+    serial: int = 0
+
+
+@dataclass(frozen=True)
 class CatalogView:
     path: str = ""
     state: str = "empty"  # empty | loading | ready | error

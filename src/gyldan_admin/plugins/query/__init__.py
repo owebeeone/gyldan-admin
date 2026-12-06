@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...data import service
-from ...data.taps import QueryTap
+from ...data.taps import query_taps
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
 from ...widgets.table import bind_rows_table
@@ -25,7 +25,7 @@ add_entry(QUERY_PLUGIN, AdminPlugin(
         "query": ToolDef(
             label="Query", glyph="⌕", role="stage", view=query_view, reuse="new", title=_title,
             description="Query editor with run-once and live watch",
-            tab_taps=lambda tab_id, params, transient: [QueryTap(service.worker, tab_id, params)],
+            tab_taps=lambda tab_id, params, transient: query_taps(service.sessions, tab_id, params),
             native=bind_rows_table,
         ),
     },
