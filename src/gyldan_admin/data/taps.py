@@ -1,7 +1,7 @@
 """Taps that turn Gyldan reads and live queries into grip values.
 
-Live data comes through GRIP's async taps, running on the application's asyncio
-loop (see ``runtime.loop``):
+Live data comes through GRIP's async taps, running on GRIP's engine loop
+(``runtime.grok.get_async_loop()``), an asyncio loop on GRIP's own thread:
 
 - ``AsyncStreamMultiTap`` for anything that keeps delivering: the schema, a
   selection's rows and the handle list. The tap starts a stream for a request
@@ -133,7 +133,8 @@ class CatalogTap(StateTap):
         self.put({TARGET: target})
         if previous is not None and (
                 target is None or (previous.path, previous.database_id) != (target.path, target.database_id)):
-            rt.loop().create_task(asyncio.to_thread(self._sessions.release, previous))
+            asyncio.run_coroutine_threadsafe(asyncio.to_thread(self._sessions.release, previous),
+                                             rt.grok.get_async_loop())
 
 
 class CatalogListTap(AsyncTap):
@@ -599,8 +600,9 @@ class InputHistory:
 class ConsoleTap(StateTap):
     """A Python REPL bound to the workspace target through a read-only session.
 
-    The transcript is a log of commands, not a query, so it is held state. Each
-    line runs in a worker thread and the loop appends what it printed.
+    The transcript is a log of commands, not a query, so it is held state. Every
+    change to it runs on GRIP's engine loop, one at a time: each line runs in a
+    worker thread and the loop appends what it printed.
     """
 
     def __init__(self, sessions: gw.Sessions) -> None:
@@ -616,7 +618,7 @@ class ConsoleTap(StateTap):
 
     def produce_on_home_params(self, grip: Any) -> None:
         if grip is TARGET:
-            rt.on_loop(self._note_target)
+            rt.grok.get_async_loop().call_soon_threadsafe(self._note_target)
 
     def _note_target(self) -> None:
         target = self.get_home_param_value(TARGET)
@@ -628,13 +630,13 @@ class ConsoleTap(StateTap):
         source = source.rstrip()
         if not source:
             return
-        self.put({CONSOLE: self.value(CONSOLE) + f">>> {source}\n", CONSOLE_BUSY: True})
-        rt.loop().create_task(self._run(source))
+        asyncio.run_coroutine_threadsafe(self._run(source), rt.grok.get_async_loop())
 
     def clear(self) -> None:
-        self.put({CONSOLE: _BANNER})
+        rt.grok.get_async_loop().call_soon_threadsafe(self.put, {CONSOLE: _BANNER})
 
     async def _run(self, source: str) -> None:
+        self.put({CONSOLE: self.value(CONSOLE) + f">>> {source}\n", CONSOLE_BUSY: True})
         text = await asyncio.to_thread(self._execute, source, self.get_home_param_value(TARGET))
         self.put({CONSOLE: (self.value(CONSOLE) + text)[-60000:], CONSOLE_BUSY: False})
 
