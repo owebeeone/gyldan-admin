@@ -13,7 +13,6 @@ from typing import Any
 
 from grip_core import GripContext
 from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
-from pyrolyze.runtime import ExternalStoreRef
 from PySide6.QtWidgets import QWidget
 from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, on_ui_thread
 from pyrolyze_qt6.native_host import mount_root as _mount_root
@@ -76,11 +75,11 @@ def _drain(timeout: float = 5.0) -> None:
 class UiCtx:
     """A grip context view for components and native code.
 
-    Taps and grip's own parameter delivery publish from worker threads.
-    Components read grips through :meth:`lookup_grip`; PyRolyze moves an
-    off-thread change to the Qt thread through the root's flush poster.
-    Native code outside any root uses :meth:`watch`, which posts each change
-    to the Qt thread itself.
+    Taps and grip's own parameter delivery publish from other threads.
+    Components pass it to ``use_grip(grip, ctx)`` as a ``GripContextLike``;
+    PyRolyze moves an off-thread change to the Qt thread through the root's
+    flush poster. Native code outside any root uses :meth:`watch`, which posts
+    each change to the Qt thread itself.
     """
 
     def __init__(self, context: GripContext) -> None:
@@ -121,34 +120,6 @@ class UiCtx:
             unsubscribe()
 
         return stop
-
-    def lookup_grip(self, grip: Any) -> ExternalStoreRef:
-        """The grip as a PyRolyze store.
-
-        Notifications go straight to PyRolyze: from another thread it posts
-        them through the root's flush poster, which runs on the Qt thread.
-        """
-        drip = self.drip(grip)
-
-        def subscribe(listener: Callable[[], None]) -> Callable[[], None]:
-            state = {"first": True, "live": True}
-
-            def on_change(_value: object) -> None:
-                if state["first"]:
-                    state["first"] = False
-                    return
-                if state["live"]:
-                    listener()
-
-            unsubscribe = drip.subscribe_priority(on_change)
-
-            def stop() -> None:
-                state["live"] = False
-                unsubscribe()
-
-            return stop
-
-        return ExternalStoreRef(identity=drip, subscribe=subscribe, get=drip.get)
 
 
 def ui_ctx(context: GripContext | None = None) -> UiCtx:
