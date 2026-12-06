@@ -142,11 +142,8 @@ Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
   Qt thread reaches PyRolyze directly, and PyRolyze posts it through the
   root's flush poster. `UiCtx.watch`, for native code outside any root,
   posts each change to the Qt thread itself.
-- `AsyncTap` starts a fetch only when the calling thread has a running asyncio
-  loop, and GRIP can deliver a parameter change from its own thread. The
-  runtime makes Qt's event loop the running loop of the Qt thread, and the
-  taps hand `produce` to that thread. An async tap also does nothing until its
-  grip has a consumer, so the workspace keeps one on the catalog inventory.
+- An async tap does nothing until its grip has a consumer, so the workspace
+  keeps one on the catalog inventory.
 - Per-child stretch passed through `mount(Qt.mounts.widget(stretch=N))` was
   dropped at `pyrolyze-qt6 0.1.0rc1` and has not been re-tested. Views use the shared size policies in `widgets/fmt.py` instead.
 - `use_grip` needs an explicit context, and components are imported by

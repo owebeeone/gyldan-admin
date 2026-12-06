@@ -53,27 +53,6 @@ def _target_key(target: Target | None) -> str | None:
     return None if target is None else f"{target.path}|{target.database_id}|{target.handle}"
 
 
-class _OnLoop:
-    """Mixin: an async tap starts its work on the Qt thread's loop, whoever asks.
-
-    GRIP may deliver a parameter change from its own thread. ``AsyncTap`` does
-    nothing without a running loop on the calling thread, and a stream tap
-    would start its stream on GRIP's loop instead of the application's.
-    """
-
-    def produce(self, *, dest_context: Any = None) -> None:
-        rt.on_loop(self._produce_here, dest_context)
-
-    def _produce_here(self, dest_context: Any) -> None:
-        super().produce(dest_context=dest_context)
-
-    def produce_on_dest_params(self, dest_context: Any, grip: Any) -> None:
-        self.produce(dest_context=dest_context)
-
-    def produce_on_home_params(self, grip: Any) -> None:
-        self.produce()
-
-
 class StateTap(BaseTap):
     """A tap that holds its current values and publishes them to every consumer."""
 
@@ -157,7 +136,7 @@ class CatalogTap(StateTap):
             rt.loop().create_task(asyncio.to_thread(self._sessions.release, previous))
 
 
-class CatalogListTap(_OnLoop, AsyncTap):
+class CatalogListTap(AsyncTap):
     """The inventory of the requested catalog directory."""
 
     def __init__(self, control: CatalogTap) -> None:
@@ -190,7 +169,7 @@ class CatalogListTap(_OnLoop, AsyncTap):
 # ---- streams ------------------------------------------------------------
 
 
-class _StreamTap(_OnLoop, AsyncStreamMultiTap):
+class _StreamTap(AsyncStreamMultiTap):
     """One grip fed by an async generator of its values, restarted when the key changes."""
 
     def __init__(self, grip: Any, *, home_params: tuple[Any, ...] = (TARGET,)) -> None:
@@ -493,7 +472,7 @@ def query_taps(sessions: gw.Sessions, tab_id: str, params: Mapping[str, Any]) ->
 # ---- inspection ---------------------------------------------------------
 
 
-class InspectionTap(_OnLoop, AsyncTap):
+class InspectionTap(AsyncTap):
     """One object and its reference hops, all read through a single fixed view.
 
     Each command is a new request. Opening captures a fixed view; a hop reads
