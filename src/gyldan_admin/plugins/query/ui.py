@@ -62,7 +62,7 @@ def query_view(env) -> None:
                             )
                             Qt.CQLabel("where", objectName="muted")
                             Qt.CQLineEdit(
-                                text=cmd.initial.filter if cmd is not None else "", objectName="mono",
+                                text=spec.filter, objectName="mono",
                                 placeholderText="status = open and due_day < 100", sizePolicy=GROW_H,
                                 on_textChanged=partial(call, cmd, "set_filter"),
                                 toolTip="Clauses joined by 'and'. Operators: =  !=  ~  <  <=  >  >=  exists",

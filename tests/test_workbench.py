@@ -198,6 +198,28 @@ def test_query_reports_errors_then_runs_once_and_live(bench):
     assert len(rows_of(tab).rows) == len(once.rows)
 
 
+def test_query_filter_takes_typed_keys(bench):
+    """Each keystroke re-renders the query bar; the declared filter must keep the typed text."""
+    from PySide6.QtTest import QTest
+
+    from gyldan_admin.data.grips import QUERY
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, _catalog, _state = bench
+    desktop.open_tool(ToolLink("query", {"concept": "Loan", "filter": "", "follow": "borrower"}))
+    tab = tabs(desktop, "query")[-1]
+    field = tab.widget.findChild(QLineEdit, "mono")
+    try:
+        for key in "status":
+            QTest.keyClick(field, key)
+            settle(app)
+        assert field.text() == "status"
+        assert UiCtx(tab.context).get(QUERY).filter == "status"
+    finally:
+        desktop.close_tab(tab.record.id)
+
+
 def test_console_evaluates_against_the_target(bench):
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import ToolLink
