@@ -84,10 +84,10 @@ gyldan_admin/
   references: tabs with their params, area sizes, theme, and the catalog and
   target. Taps, contexts and widgets are rebuilt from it. A tab whose plugin is
   missing restores as a placeholder.
-- **Data comes through GRIP's async taps.** They run on one asyncio loop, which
-  is Qt's own event loop (`PySide6.QtAsyncio`), so tap coroutines run and
-  publish on the Qt thread. Blocking Gyldan calls go through
-  `asyncio.to_thread`.
+- **Data comes through GRIP's async taps.** They run on GRIP's engine loop, an
+  asyncio loop on GRIP's own thread, so tap coroutines publish off the Qt
+  thread and the change reaches the views through the flush poster of each
+  PyRolyze root. Blocking Gyldan calls go through `asyncio.to_thread`.
   - `AsyncStreamMultiTap` carries everything that keeps delivering: `RowsTap`,
     `SchemaTap` and `HandlesTap`. Each is an async generator of values keyed by
     a request key. `RowsTap` awaits `graph.watch_selection` with its own
@@ -124,8 +124,8 @@ Then import it in `gyldan_admin/plugins/__init__.py`.
 
 ## Working around the current releases
 
-Built against `pyrolyze 0.1.0rc4`, `pyrolyze-qt6 0.1.0rc3`,
-`grip-pyrolyze 0.1.0rc1` and `grip-core-py 0.1.0rc1`. These shaped the code:
+Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
+`grip-pyrolyze 0.1.0rc3` and `grip-core-py 0.1.0rc2`. These shaped the code:
 
 - The frame is native Qt and each pane is a separate PyRolyze root. Splitters
   and tab widgets take declared children at rc3, but the shell moves tabs

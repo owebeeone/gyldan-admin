@@ -158,6 +158,16 @@ class UiCtx:
     def __init__(self, context: GripContext) -> None:
         self.context = context
 
+    # GripContextLike: use_grip(grip, ctx) resolves grips through these.
+    def get_grip_consumer_context(self) -> GripContext:
+        return self.context.get_grip_consumer_context()
+
+    def get_grip_home_context(self) -> GripContext:
+        return self.context.get_grip_home_context()
+
+    def get_grok(self) -> Any:
+        return self.context.get_grok()
+
     def child(self, key: str) -> "UiCtx":
         return UiCtx(self.context.get_or_create_child_context(key))
 

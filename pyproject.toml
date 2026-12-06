@@ -10,10 +10,10 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "gyldan==0.0.0a13",
-    "grip-pyrolyze==0.1.0rc1",
-    "grip-core-py==0.1.0rc1",
-    "pyrolyze-qt6==0.1.0rc3",
-    "pyrolyze==0.1.0rc4",
+    "grip-pyrolyze==0.1.0rc3",
+    "grip-core-py==0.1.0rc2",
+    "pyrolyze-qt6==0.1.0rc4",
+    "pyrolyze==0.1.0rc5",
 ]
 
 [project.scripts]

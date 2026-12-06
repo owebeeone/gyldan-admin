@@ -315,7 +315,7 @@ def test_closing_tabs_retires_their_watches_and_the_document_restores(bench):
     app, desktop, _catalog, state = bench
 
     def watches():
-        return len(asyncio.all_tasks(rt.loop()))
+        return len(asyncio.all_tasks(rt.grok.get_async_loop()))
 
     pump(app, lambda: watches() == 3, message="schema, instances and query watches")
     for tab in tabs(desktop, "query") + tabs(desktop, "instances"):
