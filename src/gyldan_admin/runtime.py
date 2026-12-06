@@ -7,7 +7,6 @@ plugins resolve them in the same graph of contexts.
 from __future__ import annotations
 
 import asyncio
-import time
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -15,7 +14,7 @@ from typing import Any
 from grip_core import GripContext
 from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
 from pyrolyze.runtime import ExternalStoreRef
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QWidget
 from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, on_ui_thread
 from pyrolyze_qt6.native_host import mount_root as _mount_root
 
@@ -24,7 +23,6 @@ __all__ = [
     "define_grip",
     "grok",
     "home",
-    "loop",
     "main",
     "mount_root",
     "on_ui_thread",
@@ -55,60 +53,24 @@ def ui_post(callback: Callable[[], None]) -> None:
     QtUiPoster.instance().post(deliver)
 
 
-_loop: asyncio.AbstractEventLoop | None = None
-
-
-def loop() -> asyncio.AbstractEventLoop:
-    """The application's asyncio loop: Qt's event loop, on the Qt thread.
-
-    GRIP's async taps start their work on the running loop of the thread that
-    asks, so the Qt thread has one for as long as the application lives. Tap
-    coroutines then run, and publish, on the Qt thread.
-    """
-    global _loop
-    if _loop is None:
-        from PySide6.QtAsyncio.events import QAsyncioEventLoop
-
-        app = QApplication.instance()
-        if app is None:
-            raise RuntimeError("create the QApplication before using the runtime")
-        created = QAsyncioEventLoop(app, quit_qapp=False)
-        try:  # shutdown() closes the loop after its tasks have finished
-            app.aboutToQuit.disconnect(created._about_to_quit_cb)
-        except (AttributeError, RuntimeError, TypeError):
-            pass
-        asyncio.events._set_running_loop(created)
-        _loop = created
-    return _loop
-
-
-def on_loop(fn: Callable[..., None], *args: Any) -> None:
-    """Run ``fn`` on the Qt thread, where the asyncio loop runs: now if already there."""
-    if on_ui_thread():
-        fn(*args)
-    else:
-        loop().call_soon_threadsafe(fn, *args)
-
-
 def _drain(timeout: float = 5.0) -> None:
-    """Cancel every task on the loop and let each finish its cleanup."""
-    global _loop
-    if _loop is None:
-        return
-    app = QApplication.instance()
-    tasks = [task for task in asyncio.all_tasks(_loop) if not task.done()]
-    for task in tasks:
-        task.cancel()
-    deadline = time.monotonic() + timeout
-    while app is not None and time.monotonic() < deadline and any(not task.done() for task in tasks):
-        app.processEvents()
-        time.sleep(0.005)
-    asyncio.events._set_running_loop(None)
+    """Cancel every task on GRIP's engine loop and let each finish its cleanup.
+
+    Stream tasks close their Gyldan sessions and change handles as they unwind.
+    """
+
+    async def finish() -> None:
+        current = asyncio.current_task()
+        tasks = [task for task in asyncio.all_tasks() if task is not current and not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
+
     try:
-        _loop.close()
+        asyncio.run_coroutine_threadsafe(finish(), grok.get_async_loop()).result(timeout + 1.0)
     except Exception:
         traceback.print_exc()
-    _loop = None
 
 
 class UiCtx:

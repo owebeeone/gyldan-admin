@@ -14,8 +14,6 @@ def default_state_file() -> Path:
 def build(state_file: Path | None, catalog: str | None):
     """Create the desktop window. The QApplication must already exist."""
     from . import runtime as rt
-
-    rt.loop()  # the Qt thread's asyncio loop, before any tap is registered
     from . import chrome, plugins  # noqa: F401 - importing plugins registers them
     from .data import service
     from .data.grips import CATALOG, TARGET

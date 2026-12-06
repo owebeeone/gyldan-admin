@@ -58,7 +58,7 @@ The plugin architecture follows the Gryth contract used by the React apps
 
 ```
 gyldan_admin/
-  runtime.py      the one grip registry and Grok, the asyncio loop on the Qt thread, PyRolyze root mounting
+  runtime.py      the one grip registry and Grok, posting to the Qt thread, PyRolyze root mounting, shutdown
   plugin_api.py   ToolDef, AdminPlugin, the plugin registry grip, shell intent grips
   shell/          the window manager: areas, tabs, per-tab contexts, the desktop document, themes
   chrome.py       header, tool rail, status strip, welcome page (composition-level surfaces)
