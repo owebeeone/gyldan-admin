@@ -221,7 +221,7 @@ def test_console_evaluates_against_the_target(bench):
 
 
 def test_console_view_submits_declaratively(bench):
-    """Enter and Run submit and the transcript shows through declared props alone."""
+    """Enter and Run submit, the line clears and the transcript shows through declared props alone."""
     from gyldan_admin import runtime as rt
     from gyldan_admin.data.grips import CONSOLE
     from gyldan_admin.plugin_api import TabEnv, ToolLink
@@ -239,9 +239,11 @@ def test_console_view_submits_declaratively(bench):
         type_line(app, field, "40 + 2")
         field.returnPressed.emit()
         pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n42"), message="Enter result")
+        pump(app, lambda: field.text() == "", timeout=2.0, message="input cleared after Enter")
         type_line(app, field, "6 * 7 + 1")
         run.click()
         pump(app, lambda: ctx.get(CONSOLE).rstrip().endswith("\n43"), message="Run result")
+        pump(app, lambda: field.text() == "", timeout=2.0, message="input cleared after Run")
         pump(app, lambda: output.toPlainText() == ctx.get(CONSOLE), message="transcript shown")
     finally:
         root.close()

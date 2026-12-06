@@ -21,12 +21,13 @@ RUN_NAME = "console-run"
 
 
 def _submit(cmd: Any, set_draft: Callable[[Any], None]) -> None:
-    """Run the input line.
+    """Run the input line and clear it.
 
     The functional update hands over the latest typed text even when Enter
-    arrives before the edit has re-rendered. The console's native hook clears
-    the line itself: a declared ``text`` would be re-applied on every keystroke,
-    moving the cursor to the end and dropping the undo history.
+    arrives before the edit has re-rendered. The line's ``text`` is declared:
+    ``text`` is the ``QLineEdit`` USER property, which pyrolyze-qt6 writes only
+    when the widget holds a different value, so typing keeps the cursor and
+    the undo history.
     """
 
     def take(line: str) -> str:
@@ -42,7 +43,7 @@ def console_view(env) -> None:
     transcript = use_grip(CONSOLE, ctx)
     busy = use_grip(CONSOLE_BUSY, ctx)
     cmd = use_grip(CONSOLE_CMD, ctx)
-    _draft, set_draft = use_state("")
+    draft, set_draft = use_state("")
     submit = partial(_submit, cmd, set_draft)
     with Qt.CQWidget(objectName="surface"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 10, 10, 10), spacing=8):
@@ -50,7 +51,7 @@ def console_view(env) -> None:
             with Qt.CQWidget():
                 with Qt.CQHBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=8):
                     Qt.CQLabel("…" if busy else "❯", objectName="brand")
-                    Qt.CQLineEdit(objectName=INPUT_NAME, sizePolicy=GROW_H,
+                    Qt.CQLineEdit(objectName=INPUT_NAME, sizePolicy=GROW_H, text=draft,
                                   placeholderText="rows('Loan')   ·   Enter to run, ↑ ↓ for history",
                                   on_textChanged=set_draft, on_returnPressed=submit)
                     Qt.CQPushButton("Run", objectName=RUN_NAME, on_clicked=submit)
