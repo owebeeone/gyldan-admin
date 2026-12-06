@@ -36,7 +36,7 @@ Tests: `uv pip install --python .venv pytest` then `.venv/Scripts/python -m pyte
 | Catalog | explorer | Catalog directory, databases with discovery problems, and the concepts and property definitions of the selected handle, watched live. |
 | Handles | explorer | The handle tree of the database: parents, children and each handle's committed version, re-read every second. Click a handle to make it the one every tool reads. |
 | Instances | stage | Every instance of a concept as a live query. Rows update in place by UUID; the header shows the committed version of the applied rows. |
-| Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
+| Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. A filter clause can test a property reached through single references, such as `copy.book.title = Dune`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
 | Inspector | detail | One object with typed values, keyed entries, and absent, explicit-null and targetless references kept apart. Every reference hop reads the same pinned version. **Keep** holds it as evidence. |
 | Console | pulse | A Python REPL with a read-only handle on the target. |
 
