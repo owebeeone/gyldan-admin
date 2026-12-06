@@ -36,8 +36,12 @@ def _set_concept(cmd, name: str) -> None:
 def _hint(schema, concept_name: str) -> str:
     concept = schema.concept(concept_name)
     if concept is None:
-        return "Choose a concept, then filter with clauses such as  status = open and due_day < 100"
-    return "Properties:  " + "   ".join(f"{prop.name} ({prop.type})" for prop in concept.properties)
+        return ("Choose a concept, then filter with clauses such as  status = open and due_day < 100"
+                "  or follow references:  copy.book.title = Dune")
+    return "Properties:  " + "   ".join(
+        f"{prop.name} (→ {prop.target})" if prop.type == "reference" and prop.target else f"{prop.name} ({prop.type})"
+        for prop in concept.properties
+    )
 
 
 @pyrolyze

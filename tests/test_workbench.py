@@ -198,6 +198,37 @@ def test_query_reports_errors_then_runs_once_and_live(bench):
     assert len(rows_of(tab).rows) == len(once.rows)
 
 
+def test_query_path_filter_follows_the_referenced_record(bench):
+    from gyldan_core import PropertyType as T
+    from gyldan_core import PropertyValue as V
+
+    from gyldan_admin.plugin_api import ToolLink
+
+    app, desktop, catalog, _state = bench
+    desktop.open_tool(ToolLink("query", {"concept": "Loan", "filter": "copy.book.title = Dune"}))
+    tab = tabs(desktop, "query")[-1]
+    try:
+        tab.taps[0].run("watch")
+        pump(app, lambda: rows_of(tab).state == "live", message="live path query")
+        first = rows_of(tab)
+        assert first.rows and {row.concept for row in first.rows} == {"Loan"}
+
+        def rename(title, to):
+            def change(handle):
+                book = handle.get_concept("Book").get_instance_id()
+                for record in handle.instances_of(book):
+                    if record.get_property_or("title").value == title:
+                        record.set_property("title", V(to, T.STRING))
+            commit(catalog, change)
+
+        rename("Dune", "Dune Messiah")  # the path's last record changes: the loans leave
+        pump(app, lambda: rows_of(tab).deltas > first.deltas and not rows_of(tab).rows, message="loans leave")
+        rename("Dune Messiah", "Dune")
+        pump(app, lambda: len(rows_of(tab).rows) == len(first.rows), message="loans return")
+    finally:
+        desktop.close_tab(tab.record.id)
+
+
 def test_query_filter_takes_typed_keys(bench):
     """Each keystroke re-renders the query bar; the declared filter must keep the typed text."""
     from PySide6.QtTest import QTest
