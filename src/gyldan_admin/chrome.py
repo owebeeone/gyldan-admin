@@ -9,6 +9,7 @@ shows the Gyldan target and the live schema version.
 from __future__ import annotations
 
 from functools import partial
+from importlib.metadata import version
 
 from grip_pyrolyze import use_grip
 from pyrolyze.api import keyed, pyrolyze
@@ -25,6 +26,8 @@ from gyldan_admin.shell.theme import palette
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, GROW_V2, chip_style, launch, schema_chip
 
 CENTER = QtCore.AlignmentFlag.AlignCenter
+# The installed releases, so the footer cannot fall behind the pins.
+VERSIONS = f"grip-pyrolyze {version('grip-pyrolyze')} · gyldan {version('gyldan')}"
 
 
 @pyrolyze
@@ -82,7 +85,7 @@ def status(ctx) -> None:
             Qt.CQLabel(notice if notice else "Ready", objectName="muted", sizePolicy=GROW_H)
             Qt.CQLabel(f"{len(schema.concepts)} concepts" if schema.state == "live" else "", objectName="faint")
             Qt.CQLabel(f"{len(tabs)} tabs", objectName="faint")
-            Qt.CQLabel("grip-pyrolyze 0.1.0rc1 · gyldan 0.0.0a13", objectName="faint")
+            Qt.CQLabel(VERSIONS, objectName="faint")
 
 
 @pyrolyze
