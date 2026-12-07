@@ -124,7 +124,7 @@ Then import it in `gyldan_admin/plugins/__init__.py`.
 
 ## Working around the current releases
 
-Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
+Built against `pyrolyze 0.1.0`, `pyrolyze-qt6 0.1.1`,
 `grip-pyrolyze 0.1.0rc3` and `grip-core-py 0.1.0rc2`. These shaped the code:
 
 - The frame is native Qt and each pane is a separate PyRolyze root. Splitters

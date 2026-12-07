@@ -12,8 +12,8 @@ dependencies = [
     "gyldan==0.0.0a13",
     "grip-pyrolyze==0.1.0rc3",
     "grip-core-py==0.1.0rc2",
-    "pyrolyze-qt6==0.1.0rc4",
-    "pyrolyze==0.1.0rc5",
+    "pyrolyze-qt6==0.1.1",
+    "pyrolyze==0.1.0",
 ]
 
 [project.scripts]
