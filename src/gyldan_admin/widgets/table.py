@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QHeaderView, QTableView, QWidget
 
 from ..data.grips import ROWS
 from ..data.model import ABSENT, Row, RowSet, short
-from ..plugin_api import DESKTOP_THEME, ToolLink
+from ..view_contract import ToolLink
 from ..shell.theme import palette
 
 FIXED_COLUMNS = ("", "concept")  # label, concept
@@ -25,12 +25,12 @@ FLASH_MS = 1600
 class RowsModel(QAbstractTableModel):
     columns_reset = Signal()
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, parent: QWidget, appearance) -> None:
         super().__init__(parent)
         self._rows: tuple[Row, ...] = ()
         self._columns: tuple[str, ...] = ()
         self._touched: frozenset[str] = frozenset()
-        self._colors = palette("dark")
+        self.set_theme(appearance)
         self._mono = QFont("Cascadia Mono")
         self._mono.setStyleHint(QFont.StyleHint.Monospace)
         self._italic = QFont()
@@ -42,8 +42,9 @@ class RowsModel(QAbstractTableModel):
         self.rowset = RowSet()
         self.watches: list[Any] = []  # stops for the grip watches feeding the model
 
-    def set_theme(self, name: str) -> None:
-        self._colors = palette(name)
+    def set_theme(self, appearance) -> None:
+        self._colors = palette(appearance) if isinstance(appearance, str) else None
+        self._theme = None if self._colors else appearance.palette
         if self._rows:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, self.columnCount() - 1))
 
@@ -122,6 +123,18 @@ class RowsModel(QAbstractTableModel):
             return None
         column = index.column()
         colors = self._colors
+        if colors is None:
+            # The Gryth provider supplies text and selection colors through
+            # the view. Only override references and live change highlights.
+            if role == Qt.ItemDataRole.ForegroundRole:
+                cell = self.cell(index)
+                if column == 0 or (cell and cell.kind == "ref"):
+                    return QBrush(QColor(self._theme.accent))
+                return None
+            if role == Qt.ItemDataRole.BackgroundRole:
+                if row.uuid in self._touched:
+                    return QBrush(QColor(self._theme.tab_colors()["hover"]))
+                return None
         if role == Qt.ItemDataRole.BackgroundRole:
             return QBrush(QColor(colors.flash)) if row.uuid in self._touched else None
         if column == 0:
@@ -174,9 +187,9 @@ class RowsModel(QAbstractTableModel):
         return None
 
 
-def attach_rows_model(ctx: Any, view: QTableView) -> None:
+def attach_rows_model(ctx: Any, appearance: Any, view: QTableView) -> None:
     """``on_mount`` of the declared table: give it a rows model fed by the tab's grips."""
-    model = RowsModel(view)
+    model = RowsModel(view, ctx.get(appearance))
     view.setModel(model)
     view.verticalHeader().setVisible(False)
     view.verticalHeader().setDefaultSectionSize(30)
@@ -192,7 +205,7 @@ def attach_rows_model(ctx: Any, view: QTableView) -> None:
             view.setColumnWidth(column, max(90, min(320, view.columnWidth(column) + 18)))
 
     model.columns_reset.connect(fit, Qt.ConnectionType.QueuedConnection)
-    model.watches = [ctx.watch(ROWS, model.set_rows), ctx.watch(DESKTOP_THEME, model.set_theme)]
+    model.watches = [ctx.watch(ROWS, model.set_rows), ctx.watch(appearance, model.set_theme)]
 
 
 def release_rows_model(view: QTableView) -> None:

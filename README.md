@@ -9,14 +9,21 @@ Qt 6 and GRIP taps that run Gyldan live queries.
 
 ## Run it
 
-Python 3.14. Every dependency is a released PyPI package.
+Use Python 3.14. The original desktop can be installed from PyPI dependencies.
 
 ```sh
 uv venv --python 3.14 .venv
-uv pip install --python .venv --prerelease=allow -e .
+uv pip install --python .venv -e .
 .venv/Scripts/gyldan-admin-sample sample-data             # create a small library catalog
 .venv/Scripts/gyldan-admin sample-data                    # open the Workbench on it
 .venv/Scripts/gyldan-admin-sample sample-data --simulate  # in another terminal: keep committing
+```
+
+From Git Bash in MinTTY, launch through `winpty` so Ctrl+C reaches Workbench
+and closes it cleanly.
+
+```bash
+winpty ./.venv/Scripts/gyldan-admin.exe ./sample-data
 ```
 
 With the simulator running, open **Loan → Watch** in the Catalog panel and the
@@ -28,6 +35,50 @@ the version the table showed.
 created with best-effort directory durability and says so.
 
 Tests: `uv pip install --python .venv pytest` then `.venv/Scripts/python -m pytest tests`.
+
+## Compare with Gryth
+
+The original `gyldan-admin` and the separate `gyldan-admin-gryth` command
+accept the same positional catalog directory. Use the folder containing the
+journals. The selected catalog opens at startup. A lone database is selected
+automatically. With several databases, choose one in **Catalog**.
+
+Gryth is still in development. Install the `gryth` extra in a second
+environment with matching development wheels. Place the wheels for
+`grip-core-py` 0.1.0, `grip-pyrolyze` 0.1.2, `pyrolyze` 0.1.4,
+`pyrolyze-qt6` 0.1.3 and `pyrolyze-gryth` 0.1.0 in `scratch/wheels`.
+Build these wheels together from a checkout where the host provides
+floating-window grips for custom components, `ui_guard` delivery and main
+window size persistence. Older development builds
+with the same version numbers only supplied grips for built-in forms.
+The distribution is `pyrolyze-gryth[qt6]`. It provides the `gryth` and
+`gryth_pyrolyze` imports. No example plugins or demo launcher are needed.
+
+```sh
+uv venv --python 3.14 scratch/host-venv
+uv pip install --python scratch/host-venv --find-links scratch/wheels -e ".[gryth]" pytest
+scratch/host-venv/Scripts/gyldan-admin-gryth sample-data
+scratch/host-venv/Scripts/python -m pytest tests
+```
+
+Run the original command from the first environment in a separate terminal.
+Both desktops open read-only sessions. The Python console runs trusted local
+code with the user's normal Python privileges.
+
+The **Gyldan Gryth** window starts with Welcome and Catalog. Choose **Watch** next to a
+concept to open Instances. Use the sidebar for Query, Handles, Inspector,
+Console and Settings. **Float** opens a separate window. Drag its **Drag to dock** handle
+onto a pane and release when the drop marker appears. **Dock** also returns
+the active floating tab. The bottom strip shows the current target, schema health, counts and
+versions. Hover over the target for the catalog path.
+
+Gryth saves its window size, layout, theme, catalog, database, handle, query drafts and
+inspector references in `~/.gyldan-admin/gryth.json`. A positional path
+overrides the saved catalog. Use `--no-state` for an in-memory session or
+`--state FILE` for a separate layout. Give each desktop its own file. The
+original desktop continues to use `desktop.json`. Fixed Core views, running
+subscriptions and console text stay in memory. Restored objects open on a
+fresh committed view.
 
 ## What it does
 
@@ -53,12 +104,38 @@ is the design's second prototype and is not built.
 
 ## Architecture
 
-The plugin architecture follows the Gryth contract used by the React apps
-(`gryth-ui/dev-docs/GrythPluginContract.md`): a plugin is data plus grips.
+Both desktops use the same toolkit-independent GRIP graph in `graph.py`,
+the same data services and the same panel inputs in `view_contract.py`.
+The data modules import neither Qt nor PyRolyze. Query and inspection taps
+report changes through injected callbacks.
+
+`gryth_main.py` starts the Qt event loop. `gryth_desktop.py` registers the
+Gyldan plugin and Gryth Settings on a Gryth Desktop. It supplies navigation,
+tool roles, validated links, tab reuse and the catalog fields in the Gryth
+snapshot. Gryth owns the Magic Tabs layout, tab contexts, tap cleanup and floating
+window headers. Each Gyldan panel renders only its contents. Gryth saves
+and restores the main window size when a state file is enabled. Inspections
+capture `seed.ui_guard` at request time so worker results are delivered on
+the UI thread only to a still-live binding on the same route.
+Gyldan sessions remain read-only independently of local appearance and
+layout edits. The debug menu and remote image hosts are disabled.
+
+Panels, tables and detached views subscribe to Gryth’s `APPEARANCE` grip.
+The Qt adapter uses the shared palette and `tab_colors()` for interaction
+states. Gryth currently has no semantic error, warning or success colors.
+Status labels keep the text and symbols for those distinctions. The original
+desktop uses its own dark and light style sheets.
+
+`qt6/gryth.py` supplies Qt panels, the folder picker, UI dispatch and the
+native status bar. An AppKit port would supply its own views and native
+adapter and launch its own event loop. Only Qt 6 is currently implemented.
+
+### Original desktop
 
 ```
 gyldan_admin/
-  runtime.py      the one grip registry and Grok, posting to the Qt thread, PyRolyze root mounting, shutdown
+  runtime.py      Qt dispatch and the UI context for the shared graph
+  qt6/            shared PyRolyze panels and native Qt helpers
   plugin_api.py   ToolDef, AdminPlugin, the plugin registry grip, shell intent grips
   shell/          the window manager: areas, tabs, per-tab contexts, the desktop document, themes
   chrome.py       header, tool rail, status strip, welcome page (composition-level surfaces)
@@ -107,7 +184,7 @@ gyldan_admin/
   tab widget. Large tables are one native item model on a declared
   `CQTableView`, not rows of widgets.
 
-### Adding a plugin
+### Adding an original desktop plugin
 
 ```python
 # gyldan_admin/plugins/mytool/__init__.py
@@ -122,19 +199,19 @@ add_entry(MYTOOL_PLUGIN, AdminPlugin(name="My tool", tools={
 
 Then import it in `gyldan_admin/plugins/__init__.py`.
 
-## Working around the current releases
+## Original desktop implementation notes
 
-Built against `pyrolyze 0.1.0rc5`, `pyrolyze-qt6 0.1.0rc4`,
-`grip-pyrolyze 0.1.0rc3` and `grip-core-py 0.1.0rc2`. These shaped the code:
+Also tested against `pyrolyze 0.1.3`, `pyrolyze-qt6 0.1.2`, `grip-pyrolyze 0.1.1`
+and `grip-core-py 0.1.0`.
 
 - The frame is native Qt and each pane is a separate PyRolyze root. Splitters
-  and tab widgets take declared children at rc3, but the shell moves tabs
+  and tab widgets take declared children, but the shell moves tabs
   natively by drag, and a declared tab order replaces a native move at the
-  next update. `CQTabBar` declares `tabMoved` at rc4 but `CQTabWidget` does
+  next update. `CQTabBar` declares `tabMoved` but `CQTabWidget` does
   not reach its tab bar's, pulling a tab off the bar needs drag events, and a
   splitter's sizes reset when a declared child is added.
 - Enter, **Run**, the input line's `text` and the transcript in the console
-  are declared. pyrolyze-qt6 rc4 skips writing a USER property the widget
+  are declared. pyrolyze-qt6 skips writing a USER property the widget
   already holds, so typing keeps the cursor and undo history.
 - Tools have no native hook. What has no declarative form is wired from the
   declared widget's `on_mount` and released in its `on_unmount`; the row

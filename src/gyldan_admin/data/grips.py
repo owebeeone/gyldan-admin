@@ -9,7 +9,7 @@ too: the handle list is only polled while a Handles tab is open.
 from __future__ import annotations
 
 
-from ..runtime import define_grip
+from ..graph import define_grip
 from .model import CatalogRequest, CatalogView, HandlesView, Inspection, QuerySpec, RowSet, SchemaView
 
 CATALOG = define_grip("Gyldan.Catalog", CatalogView())

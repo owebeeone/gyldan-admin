@@ -11,7 +11,7 @@ from PySide6.QtCore import QMargins
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import QUERY, QUERY_ERROR, ROWS_CMD, SCHEMA
-from gyldan_admin.widgets.fmt import GROW, GROW_H, call
+from gyldan_admin.widgets.fmt import GROW_H, call
 from gyldan_admin.widgets.rows_ui import rows_panel
 
 NO_STEP = "(no step)"
@@ -88,4 +88,4 @@ def query_view(env) -> None:
                                             on_clicked=partial(call, cmd, "run", "once"))
                             Qt.CQLabel(error if error else _hint(schema, spec.concept),
                                        objectName="error" if error else "faint", sizePolicy=GROW_H)
-            rows_panel(ctx, "")
+            rows_panel(ctx, "", env.appearance)

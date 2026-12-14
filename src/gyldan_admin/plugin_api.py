@@ -24,7 +24,11 @@ from typing import Any
 
 from grip_core import create_atom_value_tap
 
-from .runtime import UiCtx, define_grip, home, ui_ctx
+from .runtime import define_grip, home, ui_ctx
+from .view_contract import (
+    DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, DESKTOP_SET_TAB_PARAMS, DESKTOP_TABS,
+    DESKTOP_THEME, TabEnv, TabRecord, ToolLink,
+)
 
 __all__ = [
     "AdminPlugin", "TabEnv", "TabRecord", "ToolDef", "ToolLink",
@@ -34,34 +38,6 @@ __all__ = [
 ]
 
 ROLES = ("explorer", "stage", "detail", "pulse")
-
-
-@dataclass(frozen=True)
-class ToolLink:
-    """How a tool is invoked. ``params`` is persisted with the tab; ``transient`` is not."""
-
-    tool_id: str
-    params: Mapping[str, Any] = field(default_factory=dict)
-    transient: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class TabRecord:
-    """One open tab in the desktop document. Serializable references only."""
-
-    id: str
-    tool_id: str
-    area: str
-    params: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class TabEnv:
-    """What a tool view is rendered with: its tab identity and grip context."""
-
-    tab_id: str
-    tool_id: str
-    ctx: UiCtx
 
 
 @dataclass(frozen=True)
@@ -116,14 +92,9 @@ def all_tools(registry: PluginRegistry | None) -> dict[str, ToolDef]:
 
 # ---- shell intents and shell state, provided by the shell ----------------
 
-DESKTOP_TABS = define_grip("Desktop.Tabs", ())  # tuple[TabRecord, ...]
-DESKTOP_OPEN_TOOL = define_grip("Desktop.OpenTool", value_type=object)  # (ToolLink) -> None
 DESKTOP_CLOSE_TAB = define_grip("Desktop.CloseTab", value_type=object)  # (tab_id) -> None
-DESKTOP_SET_TAB_PARAMS = define_grip("Desktop.SetTabParams", value_type=object)  # (tab_id, params) -> None
 DESKTOP_NOTICE = define_grip("Desktop.Notice", value_type=object)  # (text) -> None
 DESKTOP_STATUS = define_grip("Desktop.Status", "")  # last notice text
-DESKTOP_PICK_DIRECTORY = define_grip("Desktop.PickDirectory", value_type=object)  # (on_chosen) -> None
-DESKTOP_THEME = define_grip("Desktop.Theme", "dark")  # dark | light
 DESKTOP_SET_THEME = define_grip("Desktop.SetTheme", value_type=object)  # (name) -> None
 
 
@@ -135,3 +106,7 @@ def intent(grip: Any) -> Callable[..., None]:
 
 def _ignore(*_args: Any, **_kwargs: Any) -> None:
     return None
+
+
+def update_params(tab_id: str):
+    return lambda changes: intent(DESKTOP_SET_TAB_PARAMS)(tab_id, changes)

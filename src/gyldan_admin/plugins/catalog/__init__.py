@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from .ui import catalog_view
+from ...qt6.catalog import catalog_view
 
 CATALOG_PLUGIN = define_grip("Catalog.Plugin", value_type=object)
 

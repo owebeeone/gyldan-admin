@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import runtime as rt
+from .. import graph as rt
 from . import taps
 from .grips import CATALOG
 from .worker import Sessions
@@ -21,4 +21,4 @@ def start() -> None:
     An async tap only works for a consumer, and the target is chosen from the
     inventory, so the workspace itself consumes it.
     """
-    rt.at_shutdown(rt.ui_ctx().watch(CATALOG, lambda _view: None))
+    rt.at_shutdown(rt.main.get_or_create_consumer(CATALOG).subscribe_priority(lambda _: None))

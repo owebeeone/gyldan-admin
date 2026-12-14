@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import INSPECTION, INSPECTION_CMD
-from gyldan_admin.plugin_api import DESKTOP_SET_TAB_PARAMS, DESKTOP_TABS, DESKTOP_THEME
+from gyldan_admin.view_contract import DESKTOP_SET_TAB_PARAMS, DESKTOP_TABS
 from gyldan_admin.shell.theme import palette
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, chip_style, launch
 
@@ -80,7 +80,7 @@ def inspector_view(env) -> None:
     ctx = env.ctx
     item = use_grip(INSPECTION, ctx)
     cmd = use_grip(INSPECTION_CMD, ctx)
-    theme = use_grip(DESKTOP_THEME, ctx)
+    theme = use_grip(env.appearance, ctx)
     tabs = use_grip(DESKTOP_TABS, ctx)
     set_params = use_grip(DESKTOP_SET_TAB_PARAMS, ctx)
     kept = _kept(tabs, env.tab_id)
@@ -96,7 +96,7 @@ def inspector_view(env) -> None:
                             Qt.CQLabel("", sizePolicy=GROW_H)
                             Qt.CQLabel(
                                 f"◆ pinned  {item.version}", objectName="chip", visible=item.version != "",
-                                styleSheet=chip_style(palette(theme), "accent"),
+                                styleSheet=chip_style(palette(theme), "accent") if isinstance(theme, str) else "",
                                 toolTip="Every value and reference hop here is read at this one committed version.",
                             )
                     Qt.CQLabel(item.uuid, objectName="faint mono", textInteractionFlags=SELECTABLE,

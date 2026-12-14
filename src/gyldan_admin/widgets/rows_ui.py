@@ -12,18 +12,18 @@ from PySide6.QtWidgets import QAbstractItemView
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import ROWS, ROWS_CMD
-from gyldan_admin.plugin_api import DESKTOP_OPEN_TOOL, DESKTOP_THEME
+from gyldan_admin.view_contract import DESKTOP_OPEN_TOOL, DESKTOP_THEME
 from gyldan_admin.shell.theme import palette
 from gyldan_admin.widgets.fmt import GROW, GROW_H, call, chip_style, plural, rows_chip
 from gyldan_admin.widgets.table import attach_rows_model, inspect_row, release_rows_model
 
 
 @pyrolyze
-def rows_panel(ctx, heading: str) -> None:
+def rows_panel(ctx, heading: str, appearance=DESKTOP_THEME) -> None:
     """A status line (how these rows were produced) above the table and its native item model."""
     rows = use_grip(ROWS, ctx)
     cmd = use_grip(ROWS_CMD, ctx)
-    theme = use_grip(DESKTOP_THEME, ctx)
+    theme = use_grip(appearance, ctx)
     open_tool = use_grip(DESKTOP_OPEN_TOOL, ctx)
     chip = rows_chip(rows)
     with Qt.CQWidget(objectName="surface", sizePolicy=GROW):
@@ -31,7 +31,7 @@ def rows_panel(ctx, heading: str) -> None:
             with Qt.CQWidget(objectName="bar", minimumHeight=40, maximumHeight=40):
                 with Qt.CQHBoxLayout(contentsMargins=QMargins(14, 0, 10, 0), spacing=10):
                     Qt.CQLabel(heading if heading else (rows.title if rows.title else "Results"), objectName="key")
-                    Qt.CQLabel(chip[0], objectName="chip", styleSheet=chip_style(palette(theme), chip[1]),
+                    Qt.CQLabel(chip[0], objectName="chip", styleSheet=chip_style(palette(theme), chip[1]) if isinstance(theme, str) else "",
                                toolTip="The committed version of the rows shown below.")
                     Qt.CQLabel(plural(len(rows.rows), "row"), objectName="muted")
                     Qt.CQLabel(rows.last_change, objectName="faint mono",
@@ -49,5 +49,5 @@ def rows_panel(ctx, heading: str) -> None:
                            selectionBehavior=QAbstractItemView.SelectionBehavior.SelectRows,
                            selectionMode=QAbstractItemView.SelectionMode.SingleSelection,
                            editTriggers=QAbstractItemView.EditTrigger.NoEditTriggers, showGrid=False, wordWrap=False,
-                           on_mount=partial(attach_rows_model, ctx), on_unmount=release_rows_model,
+                           on_mount=partial(attach_rows_model, ctx, appearance), on_unmount=release_rows_model,
                            on_doubleClicked=partial(inspect_row, open_tool))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 from pathlib import Path
 
@@ -48,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-state", action="store_true", help="do not read or write a layout file")
     args = parser.parse_args(argv)
 
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
     app = QApplication(sys.argv[:1])
@@ -57,11 +59,38 @@ def main(argv: list[str] | None = None) -> int:
 
     state_file = None if args.no_state else (args.state or default_state_file())
     desktop = build(state_file, args.catalog)
-    desktop.show()
+    interrupted_by: int | None = None
+
+    def record_interrupt(signum: int, _frame) -> None:
+        nonlocal interrupted_by
+        if interrupted_by is None:
+            interrupted_by = signum
+
+    def close_on_interrupt() -> None:
+        if interrupted_by is not None:
+            timer.stop()
+            desktop.close()
+            app.exit(128 + interrupted_by)
+
+    # Qt can wait in native code while idle. A Python timer callback lets
+    # Python dispatch pending signals and closes the window on its own thread.
+    timer = QTimer(app)
+    timer.timeout.connect(close_on_interrupt)
+    signals = (signal.SIGINT, signal.SIGBREAK if sys.platform == "win32" else signal.SIGQUIT)
+    previous_handlers = {}
     try:
+        for signum in signals:
+            previous_handlers[signum] = signal.signal(signum, record_interrupt)
+        timer.start(100)
+        desktop.show()
         return app.exec()
     finally:
-        rt.shutdown()
+        timer.stop()
+        try:
+            rt.shutdown()
+        finally:
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
 
 
 if __name__ == "__main__":

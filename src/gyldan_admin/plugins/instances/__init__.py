@@ -6,7 +6,7 @@ from ...data import service
 from ...data.taps import instances_taps
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from .ui import instances_view
+from ...qt6.instances import instances_view
 
 INSTANCES_PLUGIN = define_grip("Instances.Plugin", value_type=object)
 

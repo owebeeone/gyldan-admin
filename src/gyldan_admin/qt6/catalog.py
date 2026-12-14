@@ -12,15 +12,21 @@ from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CATALOG, CATALOG_CMD, SCHEMA, TARGET
-from gyldan_admin.plugin_api import DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, ToolLink
-from gyldan_admin.widgets.fmt import GROW, GROW_H, GROW_V, call, launch, plural
+from gyldan_admin.view_contract import DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, ToolLink
+from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, launch, plural
 
 NO_MARGIN = QMargins(0, 0, 0, 0)
 NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
 
 
-def _typed(set_edit, path: str, text: str) -> None:
-    set_edit((path, text))
+def _typed(drafts, set_edit, path: str, text: str) -> None:
+    drafts["path"] = (path, text)
+    set_edit(drafts["path"])
+
+
+def _choose(drafts, set_selected, name):
+    drafts["concept"] = name
+    set_selected(name)
 
 
 def _pick(pick, cmd) -> None:
@@ -54,9 +60,9 @@ def catalog_view(env) -> None:
     pick = use_grip(DESKTOP_PICK_DIRECTORY, ctx)
     # The typed path, tagged with the catalog path it was typed over: when
     # another path is opened, the field shows that path again.
-    edit, set_edit = use_state((catalog.path, catalog.path))
+    edit, set_edit = use_state(env.drafts.get("path", (catalog.path, catalog.path)))
     draft = edit[1] if edit[0] == catalog.path else catalog.path
-    selected, set_selected = use_state("")
+    selected, set_selected = use_state(env.drafts.get("concept", ""))
     shown = schema.concept(selected)
     user_concepts = tuple(concept for concept in schema.concepts if not concept.builtin)
     builtin_concepts = tuple(concept for concept in schema.concepts if concept.builtin)
@@ -65,7 +71,7 @@ def catalog_view(env) -> None:
             with Qt.CQVBoxLayout(contentsMargins=QMargins(12, 10, 12, 12), spacing=6):
                 Qt.CQLabel("CATALOG", objectName="section")
                 Qt.CQLineEdit(text=draft, placeholderText="Catalog directory", objectName="mono",
-                              on_textChanged=partial(_typed, set_edit, catalog.path),
+                              on_textChanged=partial(_typed, env.drafts, set_edit, catalog.path),
                               toolTip="A directory holding Gyldan databases")
                 with Qt.CQWidget():
                     with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=6):
@@ -122,7 +128,7 @@ def catalog_view(env) -> None:
                                 f"{concept.name}   ·   {plural(len(concept.properties), 'property').replace('propertys', 'properties')}",
                                 objectName="item", checkable=True, checked=selected == concept.name,
                                 sizePolicy=GROW_H, toolTip="Show this concept's property definitions",
-                                on_clicked=partial(set_selected, "" if selected == concept.name else concept.name),
+                                on_clicked=partial(_choose, env.drafts, set_selected, "" if selected == concept.name else concept.name),
                             )
                             Qt.CQPushButton(
                                 "Watch ▸", objectName="ghost", toolTip=f"Open a live table of {concept.name} instances",
@@ -138,7 +144,7 @@ def catalog_view(env) -> None:
                             Qt.CQPushButton(
                                 concept.name, objectName="item", checkable=True, checked=selected == concept.name,
                                 sizePolicy=GROW_H,
-                                on_clicked=partial(set_selected, "" if selected == concept.name else concept.name),
+                                on_clicked=partial(_choose, env.drafts, set_selected, "" if selected == concept.name else concept.name),
                             )
                             Qt.CQPushButton(
                                 "Watch ▸", objectName="ghost",

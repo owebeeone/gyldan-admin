@@ -6,7 +6,7 @@ from ...data import service
 from ...data.taps import HandlesTap
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from .ui import handles_view
+from ...qt6.handles import handles_view
 
 HANDLES_PLUGIN = define_grip("Handles.Plugin", value_type=object)
 

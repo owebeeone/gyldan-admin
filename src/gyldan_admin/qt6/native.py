@@ -11,7 +11,7 @@ from typing import Any
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
 
-from ...data.grips import CONSOLE_CMD
+from ..data.grips import CONSOLE_CMD
 
 _HISTORY_STEPS = {Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1}
 

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from ...data import service
 from ...data.taps import query_taps
-from ...plugin_api import AdminPlugin, ToolDef, add_entry
+from ...plugin_api import AdminPlugin, ToolDef, add_entry, update_params
 from ...runtime import define_grip
-from .ui import query_view
+from ...qt6.query import query_view
 
 QUERY_PLUGIN = define_grip("Query.Plugin", value_type=object)
 
@@ -24,7 +24,7 @@ add_entry(QUERY_PLUGIN, AdminPlugin(
         "query": ToolDef(
             label="Query", glyph="⌕", role="stage", view=query_view, reuse="new", title=_title,
             description="Query editor with run-once and live watch",
-            tab_taps=lambda tab_id, params, transient: query_taps(service.sessions, tab_id, params),
+            tab_taps=lambda tab_id, params, transient: query_taps(service.sessions, update_params(tab_id), params),
         ),
     },
 ))

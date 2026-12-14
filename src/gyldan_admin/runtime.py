@@ -6,17 +6,19 @@ plugins resolve them in the same graph of contexts.
 
 from __future__ import annotations
 
-import asyncio
-import traceback
 from collections.abc import Callable
 from typing import Any
 
 from grip_core import GripContext
-from grip_pyrolyze import GRIP_DEFAULT_GROK, GRIP_DEFAULT_REGISTRY, define_grip
+
+from . import graph
+from .graph import at_shutdown, define_grip, grok, home, main, registry
 from pyrolyze_qt6.native_host import QtRoot, QtUiPoster, mount_root, on_ui_thread
 
 __all__ = [
     "QtRoot",
+    "registry",
+    "at_shutdown",
     "UiCtx",
     "define_grip",
     "grok",
@@ -28,12 +30,6 @@ __all__ = [
     "ui_ctx",
     "ui_post",
 ]
-
-registry = GRIP_DEFAULT_REGISTRY
-grok = GRIP_DEFAULT_GROK
-home: GripContext = grok.main_home_context
-main: GripContext = grok.main_presentation_context
-
 
 _delivering = True
 
@@ -49,26 +45,6 @@ def ui_post(callback: Callable[[], None]) -> None:
             callback()
 
     QtUiPoster.instance().post(deliver)
-
-
-def _drain(timeout: float = 5.0) -> None:
-    """Cancel every task on GRIP's engine loop and let each finish its cleanup.
-
-    Stream tasks close their Gyldan sessions and change handles as they unwind.
-    """
-
-    async def finish() -> None:
-        current = asyncio.current_task()
-        tasks = [task for task in asyncio.all_tasks() if task is not current and not task.done()]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.wait(tasks, timeout=timeout)
-
-    try:
-        asyncio.run_coroutine_threadsafe(finish(), grok.get_async_loop()).result(timeout + 1.0)
-    except Exception:
-        traceback.print_exc()
 
 
 class UiCtx:
@@ -125,21 +101,7 @@ def ui_ctx(context: GripContext | None = None) -> UiCtx:
     return UiCtx(context or main)
 
 
-_closers: list[Callable[[], None]] = []
-
-
-def at_shutdown(closer: Callable[[], None]) -> None:
-    _closers.append(closer)
-
-
 def shutdown() -> None:
     global _delivering
     _delivering = False
-    for closer in reversed(_closers):
-        try:
-            closer()
-        except Exception:
-            traceback.print_exc()
-    _closers.clear()
-    _drain()
-    grok.close()
+    graph.shutdown()

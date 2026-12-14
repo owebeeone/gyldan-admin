@@ -1,7 +1,7 @@
 """Taps that turn Gyldan reads and live queries into grip values.
 
 Live data comes through GRIP's async taps, running on GRIP's engine loop
-(``runtime.grok.get_async_loop()``), an asyncio loop on GRIP's own thread:
+(``graph.grok.get_async_loop()``), an asyncio loop on GRIP's own thread:
 
 - ``AsyncStreamMultiTap`` for anything that keeps delivering: the schema, a
   selection's rows and the handle list. The tap starts a stream for a request
@@ -26,7 +26,7 @@ import code
 import contextlib
 import io
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import aclosing
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -35,8 +35,7 @@ from typing import Any
 from grip_core import AsyncStreamMultiTap, AsyncTap, BaseTap
 from gyldan_core import graph
 
-from .. import runtime as rt
-from ..plugin_api import DESKTOP_SET_TAB_PARAMS, intent
+from .. import graph as rt
 from . import worker as gw
 from .grips import (
     CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, INSPECTION,
@@ -428,16 +427,16 @@ def instances_taps(sessions: gw.Sessions, concept: str) -> list[Any]:
 class QueryControl(RowsControl):
     """The query editor's draft and its commands."""
 
-    def __init__(self, rows: RowsTap, tab_id: str, params: Mapping[str, Any]) -> None:
+    def __init__(self, rows: RowsTap, update: Callable[[dict], None], params: Mapping[str, Any]) -> None:
         spec = QuerySpec(str(params.get("concept", "")), str(params.get("filter", "")), str(params.get("follow", "")))
         super().__init__(rows, {QUERY: spec, QUERY_ERROR: ""}, home_params=(SCHEMA,))
-        self._tab_id = tab_id
+        self._update_params = update
 
     def _edit(self, **changes: str) -> None:
         spec = replace(self.value(QUERY), **changes)
         if spec != self.value(QUERY):
             self.put({QUERY: spec, QUERY_ERROR: ""})
-            intent(DESKTOP_SET_TAB_PARAMS)(self._tab_id, asdict(spec))
+            self._update_params(asdict(spec))
 
     def set_concept(self, name: str) -> None:
         if name != self.value(QUERY).concept:
@@ -464,9 +463,9 @@ class QueryControl(RowsControl):
         pass  # the schema is read when a query is compiled; it changes nothing published
 
 
-def query_taps(sessions: gw.Sessions, tab_id: str, params: Mapping[str, Any]) -> list[Any]:
+def query_taps(sessions: gw.Sessions, update: Callable[[dict], None], params: Mapping[str, Any]) -> list[Any]:
     rows = RowsTap(sessions)
-    return [QueryControl(rows, tab_id, params), rows]
+    return [QueryControl(rows, update, params), rows]
 
 
 # ---- inspection ---------------------------------------------------------
@@ -480,17 +479,19 @@ class InspectionTap(AsyncTap):
     is dropped.
     """
 
-    def __init__(self, sessions: gw.Sessions, tab_id: str, params: Mapping[str, Any],
-                 transient: Mapping[str, Any]) -> None:
+    def __init__(self, sessions: gw.Sessions, update: Callable[[dict], None], params: Mapping[str, Any],
+                 version: Any = None, *, prepare_result: Callable = lambda fn: fn) -> None:
         super().__init__(
             provides=(INSPECTION, INSPECTION_CMD), home_param_grips=(TARGET,),
             request_key_of=self._request_key, fetcher=self._fetch,
         )
         self._sessions = sessions
-        self._tab_id = tab_id
+        self._update_params = update
+        self._prepare_result = prepare_result
+        self._deliver = prepare_result(update)
         self._view: Any = None
         self._view_target: Target | None = None
-        self._pending = (str(params.get("uuid", "")), transient.get("version"))
+        self._pending = (str(params.get("uuid", "")), version)
         self._hop: tuple[str, tuple] | None = None
         self._serial = 0
         self._current = Inspection()
@@ -498,7 +499,7 @@ class InspectionTap(AsyncTap):
     def open(self, uuid: str, version: Any = None) -> None:
         """Inspect ``uuid`` at ``version``, or at a newly captured committed version."""
         self._pending, self._hop = (uuid, version), None
-        intent(DESKTOP_SET_TAB_PARAMS)(self._tab_id, {"uuid": uuid})
+        self._update_params({"uuid": uuid})
         self._request(Inspection(state="loading", uuid=uuid))
 
     def follow(self, uuid: str) -> None:
@@ -521,6 +522,9 @@ class InspectionTap(AsyncTap):
 
     def _request(self, showing: Inspection | None = None) -> None:
         self._serial += 1
+        # Capture the destination when starting the request. A later hop
+        # may replace it while this read is still running.
+        self._deliver = self._prepare_result(self._update_params)
         if showing is not None:
             self.publish({INSPECTION: showing})
         self.produce()
@@ -530,7 +534,7 @@ class InspectionTap(AsyncTap):
 
     async def _fetch(self, params: Any) -> dict:
         target: Target | None = params.home_params[TARGET]
-        serial, hop = self._serial, self._hop
+        serial, hop, deliver = self._serial, self._hop, self._deliver
         uuid, version = self._pending
         if not uuid or target is None:
             self._view = self._view_target = None  # dropping the fixed view releases it
@@ -550,7 +554,7 @@ class InspectionTap(AsyncTap):
             return {}
         self._current = result
         if result.state == "ready":
-            intent(DESKTOP_SET_TAB_PARAMS)(self._tab_id, {"uuid": result.uuid, "label": result.label})
+            deliver({"uuid": result.uuid, "label": result.label})
         return {INSPECTION: result, INSPECTION_CMD: self}
 
     def _capture(self, target: Target, version: Any) -> Any:

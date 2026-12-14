@@ -6,7 +6,7 @@ from ...data import service
 from ...data.taps import ConsoleTap
 from ...plugin_api import AdminPlugin, ToolDef, add_entry
 from ...runtime import define_grip
-from .ui import console_view
+from ...qt6.console import console_view
 
 CONSOLE_PLUGIN = define_grip("Console.Plugin", value_type=object)
 
