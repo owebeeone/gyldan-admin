@@ -1,7 +1,8 @@
 """Gyldan tools, routing and session state for the Gryth desktop."""
 
 from dataclasses import replace
-from functools import partial
+from functools import lru_cache, partial
+from importlib.resources import files
 
 from grip_core import create_atom_value_tap as atom
 from gryth import LinkField, Plugin, Tool, ToolLink
@@ -19,14 +20,25 @@ from .view_contract import (
 )
 
 
+@lru_cache(maxsize=2)
+def theme_wallpaper(scheme):
+    from PIL import Image
+
+    asset = files("gyldan_admin").joinpath("assets", f"gyldan-{scheme}.png")
+    with asset.open("rb") as stream, Image.open(stream) as image:
+        return image.convert("RGB")
+
+
 def navigation(desk):
-    yield PanelItem("tools", "heading", "Tools")
-    for name, tool in desk.tools.items():
-        if name.startswith("gyldan.") and name not in ("gyldan.instances", "gyldan.welcome"):
-            yield PanelItem(name, "button", tool.label, partial(desk.open, ToolLink(name)))
-    yield from desk.host.actions()
-    yield PanelItem("workspace", "heading", "Workspace")
-    yield from desk.host.windows()
+    yield PanelItem("open", "button", "Open Catalog…",
+                    partial(desk.adapter.pick_directory, service.catalog_tap.open))
+    for name, label in (
+        ("catalog", "Catalog"), ("handles", "Handles"), ("query", "New Query"),
+        ("inspector", "Inspector"), ("console", "Console"),
+    ):
+        key = "gyldan." + name
+        yield PanelItem(key, "button", label, partial(desk.open, ToolLink(key)))
+    yield PanelItem("settings", "button", "Settings", desk.settings)
 
 
 def title(tab, p):
@@ -61,7 +73,9 @@ class Workbench(Desktop):
     def __init__(self, store, adapter):
         super().__init__(
             graph.grok, backend=adapter.backend, store=store,
-            navigation=Navigation(brand="Gyldan Gryth", content=navigation),
+            navigation=Navigation(brand="Gyldan", navigation=navigation, menu_only=True),
+            status_view=adapter.status_view,
+            theme_wallpaper=theme_wallpaper,
             roles={"explorer": "side", "stage": "main", "detail": "detail", "pulse": "pulse", "crew": "detail"},
             layout=PaneGroup(("side", "main"), weights=(330, 1160)),
             lazy_panes={"detail": with_inspector, "pulse": with_console},

@@ -81,12 +81,42 @@ def run():
             return next((w for w in app.allWidgets() if isinstance(w, QPushButton)
                          and w.isVisible() and w.text() == text), None)
 
+        def choose(label):
+            labels = []
+            def activate():
+                menu = app.activePopupWidget()
+                if menu:
+                    for action in menu.actions():
+                        labels.append(action.text())
+                        if action.text() == label:
+                            menu.setActiveAction(action)
+                    QTest.keyClick(menu, Qt.Key_Return if label in labels else Qt.Key_Escape)
+            launcher = wait(lambda: button("☰  Gyldan"))
+            assert launcher.window().windowTitle() == "Gyldan"
+            assert launcher.accessibleName() == "Gyldan menu"
+            QTimer.singleShot(60, activate)
+            QTest.mouseClick(launcher, Qt.LeftButton)
+            assert labels == ["Open Catalog…", "Catalog", "Handles", "New Query",
+                              "Inspector", "Console", "Settings"]
+            assert not app.activePopupWidget()
+
         wait(lambda: desk.read(SCHEMA).state == "live")
         assert desk.read(TARGET).name == "library"
         assert not desk.permissions and not desk.edit("doc", "content")
         assert not desk.navigation.allow_debug
         main = wait(lambda: next((w for w in app.topLevelWidgets()
                                   if w.isVisible() and w.findChild(QTabWidget, "main")), None))
+        def status_visible():
+            from PySide6.QtWidgets import QWidget
+            bar = main.findChild(QWidget, "gyldan-status")
+            if not bar or not bar.isVisible():
+                return False
+            labels = [w.text() for w in bar.findChildren(QLabel) if w.isVisible()]
+            return (any("live" in text and "read-only" in text and "library" in text for text in labels)
+                    and any("6 concepts" in text for text in labels)
+                    and main.findChild(QTabWidget, "main").mapTo(main, QPoint(0, main.findChild(QTabWidget, "main").height())).y() <= bar.mapTo(main, QPoint()).y())
+
+        wait(status_visible)
         if restoring:
             wait(lambda: (main.width(), main.height()) == (750, 690))
             assert tabs("inspector")[0].params["keep"]
@@ -99,7 +129,24 @@ def run():
         assert desk.appearance.get().theme == "gyldan"
         assert desk.workbench.presentation.docking_layout.children == ("side", "main")
         assert desk.appearance.get().palette.canvas == "#0e1116"
-        wait(lambda: button("Settings")).click()
+        from gyldan_admin.gryth_desktop import theme_wallpaper
+
+        def wallpaper_visible(scheme):
+            layer = desk.host.backdrop
+            return layer.source is theme_wallpaper(scheme) and any(
+                widget.objectName() == "gyldan-welcome" and part.label and part.label.isVisible()
+                for widget, (part, _) in layer.layers.items()
+            )
+
+        wait(lambda: wallpaper_visible("dark"))
+        desk.update_appearance(theme="light")
+        wait(lambda: wallpaper_visible("light"))
+        desk.update_appearance(themed=False)
+        wait(lambda: desk.host.backdrop.source is None)
+        desk.update_appearance(themed=True, theme="gyldan")
+        wait(lambda: wallpaper_visible("dark"))
+        choose("Settings")
+        wait(status_visible)
         settings = wait(lambda: next((t for t in desk.sessions.values() if t.tool_id == "gryth.settings"), None))
         assert next(r for r in desk.workbench.presentation.regions if r.id == "detail").selected == settings.id
         desk.close(settings.id)
@@ -161,7 +208,7 @@ def run():
         assert len(tabs("inspector")) == 2
         desk.close(table.id)
         wait(lambda: table.released)
-        wait(lambda: button("Query")).click()
+        choose("New Query")
         query, = tabs("query")
         def query_title():
             return centre.tabText(centre.currentIndex()).strip()
@@ -239,7 +286,7 @@ def run():
         assert (max(levels) + .05) / (min(levels) + .05) >= 4.5
         handle.clearFocus()
         wait(lambda: handle.isChecked() and {"#243347", "#dde3ee"} <= selected_colors())
-        wait(lambda: button("Console")).click()
+        choose("Console")
         field = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QLineEdit)
                                    and w.objectName() == "console-input"), None))
         field.setText("6 * 7")
@@ -273,6 +320,7 @@ def run():
                     if w.window() is window and w.accessibleName() == "Drag to dock" and w.isVisible()]
 
         header, = wait(lambda: grips(child))
+        wait(status_visible)
         assert not grips(main_window)
         caption, = desk.host.captions.values()
         assert caption.floating.tab.id == console.id and caption.window() is child
@@ -280,7 +328,7 @@ def run():
         assert "Drag to dock" in header.text()
         assert floating.tab.id == console.id
         desk.open(ToolLink("gyldan.instances", {"concept": "Loan"}))
-        wait(lambda: button("Settings")).click()
+        choose("Settings")
         grid = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QTableView)
                                   and w.isVisible() and w.model() and w.model().rowCount() == 7), None))
         observed = set()

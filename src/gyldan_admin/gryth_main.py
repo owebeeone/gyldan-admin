@@ -50,7 +50,7 @@ def main(argv=None):
     try:
         root = desk.mount()
         try:
-            desk.adapter.install_status(desk, root)
+            desk.adapter.schedule_saves(desk)
             for sig in (signal.SIGINT, signal.SIGBREAK if sys.platform == "win32" else signal.SIGQUIT):
                 previous[sig] = signal.signal(sig, record)
             timer.timeout.connect(poll)
