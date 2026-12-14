@@ -43,8 +43,7 @@ class RowsModel(QAbstractTableModel):
         self.watches: list[Any] = []  # stops for the grip watches feeding the model
 
     def set_theme(self, appearance) -> None:
-        self._colors = palette(appearance) if isinstance(appearance, str) else None
-        self._theme = None if self._colors else appearance.palette
+        self._colors = palette(appearance) if isinstance(appearance, str) else appearance.palette
         if self._rows:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, self.columnCount() - 1))
 
@@ -123,18 +122,6 @@ class RowsModel(QAbstractTableModel):
             return None
         column = index.column()
         colors = self._colors
-        if colors is None:
-            # The Gryth provider supplies text and selection colors through
-            # the view. Only override references and live change highlights.
-            if role == Qt.ItemDataRole.ForegroundRole:
-                cell = self.cell(index)
-                if column == 0 or (cell and cell.kind == "ref"):
-                    return QBrush(QColor(self._theme.accent))
-                return None
-            if role == Qt.ItemDataRole.BackgroundRole:
-                if row.uuid in self._touched:
-                    return QBrush(QColor(self._theme.tab_colors()["hover"]))
-                return None
         if role == Qt.ItemDataRole.BackgroundRole:
             return QBrush(QColor(colors.flash)) if row.uuid in self._touched else None
         if column == 0:

@@ -13,7 +13,7 @@ from gyldan_admin import runtime as rt
 from gyldan_admin.data.grips import CATALOG, SCHEMA, TARGET
 from gyldan_admin.qt6.catalog import catalog_view
 from gyldan_admin.qt6.console import console_view
-from gyldan_admin.qt6.handles import handles_view
+from gyldan_admin.qt6.handle_tree import handles_view
 from gyldan_admin.qt6.inspector import inspector_view
 from gyldan_admin.qt6.instances import instances_view
 from gyldan_admin.qt6.query import query_view

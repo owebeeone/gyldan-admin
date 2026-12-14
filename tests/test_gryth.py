@@ -40,7 +40,7 @@ def test_gryth_desktop(tmp_path):
         assert data["gyldan"]["database_id"]
         assert data["window_size"] == [750, 690]
         assert "geometry" not in data
-        assert data["appearance"]["theme"] == "nord"
+        assert data["appearance"]["theme"] == "gyldan"
         assert all("version" not in row["params"] for row in data["tabs"])
 
 
@@ -91,11 +91,20 @@ def run():
             wait(lambda: (main.width(), main.height()) == (750, 690))
             assert tabs("inspector")[0].params["keep"]
             assert tabs("query")[0].params["filter"] == "status = lost"
-            assert desk.appearance.get().theme == "nord"
+            assert desk.appearance.get().theme == "gyldan"
             assert tabs("console")[0].read(CONSOLE).find("6 * 7") == -1
             assert not desk.errors
             return
 
+        assert desk.appearance.get().theme == "gyldan"
+        assert desk.workbench.presentation.docking_layout.children == ("side", "main")
+        assert desk.appearance.get().palette.canvas == "#0e1116"
+        wait(lambda: button("Settings")).click()
+        settings = wait(lambda: next((t for t in desk.sessions.values() if t.tool_id == "gryth.settings"), None))
+        assert next(r for r in desk.workbench.presentation.regions if r.id == "detail").selected == settings.id
+        desk.close(settings.id)
+        wait(lambda: settings.released)
+        assert desk.workbench.presentation.docking_layout.children == ("side", "main")
         deliveries = []
         retarget = desk.retarget
 
@@ -113,9 +122,29 @@ def run():
         assert tabs("instances") == [table]
         view = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QTableView)
                                   and w.model() and w.model().rowCount() == 7), None))
+        def badge(label, color):
+            return any(w.isVisible() and w.objectName() == "chip" and label in w.text()
+                       and f"border-color: {color}" in w.styleSheet() for w in main.findChildren(QLabel))
+
+        wait(lambda: badge("live", "#4cc38a"))
+        assert view.horizontalScrollBar().sizeHint().height() == 10
+        assert view.verticalScrollBar().sizeHint().width() == 10
+        centre = main.findChild(QTabWidget, "main")
+        page = wait(lambda: centre.currentWidget() if centre.currentWidget().isAncestorOf(view) else None)
+        wait(lambda: view.mapTo(page, QPoint(0, view.height())).y() == page.height())
+        assert view.model().index(0, 0).data(Qt.ForegroundRole).color().name() == "#6cb6ff"
         row = next(i for i, item in enumerate(table.read(ROWS).rows) if item.cells["borrower"].kind == "ref")
+        before = centre.width()
+        view.doubleClicked.emit(view.model().index(row, 0))
+        first, = tabs("inspector")
+        wait(lambda: centre.width() < before)
+        desk.close(first.id)
+        wait(lambda: first.released and centre.width() == before)
+        assert desk.workbench.presentation.docking_layout.children == ("side", "main")
         view.doubleClicked.emit(view.model().index(row, 0))
         inspector, = tabs("inspector")
+        assert desk.workbench.presentation.docking_layout.children == ("side", "main", "detail")
+        assert desk.workbench.presentation.docking_layout.weights == (330, 760, 400)
         wait(lambda: inspector.read(INSPECTION).state == "ready")
         assert inspector.read(INSPECTION).version == table.read(ROWS).version
         wait(lambda: inspector.params.get("label"))
@@ -134,10 +163,21 @@ def run():
         wait(lambda: table.released)
         wait(lambda: button("Query")).click()
         query, = tabs("query")
+        def query_title():
+            return centre.tabText(centre.currentIndex()).strip()
+
+        wait(lambda: not tabs("welcome") and query_title() == "Query")
+        query.read(ROWS_CMD).set_concept("Book")
+        wait(lambda: query_title() == "Book")
         query.read(ROWS_CMD).set_concept("Loan")
+        wait(lambda: query_title() == "Loan")
         query.read(ROWS_CMD).set_filter("status = lost")
+        wait(lambda: query_title() == "Loan: status = lost")
         query.read(ROWS_CMD).run("once")
         wait(lambda: query.read(ROWS).state == "once")
+        wait(lambda: badge("fixed", "#e2b04a"))
+        query.read(ROWS_CMD).run("watch")
+        wait(lambda: badge("live", "#4cc38a"))
         desk.open(ToolLink("gyldan.query"))
         assert len(tabs("query")) == 2
         closing = tabs("query")[-1]
@@ -151,16 +191,66 @@ def run():
         assert all(tab_id != closing.id for tab_id, _ in deliveries)
         desk.open(ToolLink("gyldan.handles"))
         wait(lambda: tabs("handles")[0].read(HANDLES).state == "live")
+        from pyrolyze_graph.qt6 import Canvas
+        canvas = wait(lambda: main.findChild(Canvas))
+        wait(lambda: len(canvas.scene.positions) == 4 and canvas.width() > 10)
+        child_id = next(n.id for n in canvas.scene.graph.nodes if n.parents)
+        x, y = canvas.scene.screen(child_id)
+        QTest.mouseClick(canvas, Qt.LeftButton, pos=QPoint(round(x), round(y)))
+        wait(lambda: desk.read(TARGET).handle == child_id and canvas.scene.graph.selected == child_id)
+        wait(lambda: button("Force")).click()
+        wait(lambda: canvas.scene.graph.layout == "force" and not canvas.scene.remaining)
+        root_id = next(n.id for n in canvas.scene.graph.nodes if not n.parents)
+        x, y = canvas.scene.screen(root_id)
+        QTest.mouseClick(canvas, Qt.LeftButton, pos=QPoint(round(x), round(y)))
+        wait(lambda: desk.read(TARGET).handle == "main")
+        wait(lambda: button("Tree")).click()
+        handle = wait(lambda: next((w for w in main.findChildren(QPushButton)
+                                    if w.objectName() == "item" and w.isVisible() and w.isChecked()), None))
+        items = [w for w in main.findChildren(QPushButton) if w.objectName() == "item" and w.isVisible()]
+        assert len(items) == len(tabs("handles")[0].read(HANDLES).handles)
+        QTest.qWait(150)
+        original_positions = [w.mapTo(main, QPoint()).y() for w in items]
+        child = next(w for w in items if not w.isChecked())
+        child.click()
+        wait(lambda: desk.read(TARGET).handle == child.toolTip().splitlines()[0])
+        wait(lambda: any(w.objectName() == "copyHandle" and w.toolTip() == desk.read(TARGET).handle
+                         for w in main.findChildren(QPushButton)))
+        QTest.qWait(150)
+        positions = [w.mapTo(main, QPoint()).y() for w in items]
+        assert positions == original_positions, (original_positions, positions)
+        handle.click()
+        wait(lambda: desk.read(TARGET).handle == "main")
+        handle.setFocus()
+        QTest.mouseMove(handle, handle.rect().center())
+        def selected_colors():
+            image = handle.grab().toImage()
+            return {image.pixelColor(x, y).name() for x in range(5, image.width() - 5)
+                    for y in range(4, image.height() - 4)}
+
+        # Qt can tint the entire focus rectangle. Check actual contrast there,
+        # then verify the precise palette when the focus overlay is gone.
+        def luminance(rgb):
+            channels = [v / 255 for v in bytes.fromhex(rgb[1:])]
+            return sum(k * (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4)
+                       for k, c in zip((.2126, .7152, .0722), channels))
+
+        levels = list(map(luminance, selected_colors()))
+        assert (max(levels) + .05) / (min(levels) + .05) >= 4.5
+        handle.clearFocus()
+        wait(lambda: handle.isChecked() and {"#243347", "#dde3ee"} <= selected_colors())
         wait(lambda: button("Console")).click()
         field = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QLineEdit)
                                    and w.objectName() == "console-input"), None))
         field.setText("6 * 7")
         field.returnPressed.emit()
         console, = tabs("console")
+        middle = desk.workbench.presentation.docking_layout.children[1]
+        assert middle.vertical and middle.children == ("main", "pulse")
         wait(lambda: console.read(CONSOLE).rstrip().endswith("42"))
         main_window = field.window()
         field.setText("draft")
-        pane = main_window.findChild(QTabWidget, "main")
+        pane = main_window.findChild(QTabWidget, "pulse")
         bar = pane.tabBar()
         wait(lambda: pane.currentWidget().isAncestorOf(field))
         QTest.qWait(150)
@@ -175,6 +265,7 @@ def run():
                                    and w.window() is not main_window), None))
         assert moved.text() == "draft"
         assert console.read(CONSOLE).rstrip().endswith("42")
+        assert all(r.id != "pulse" for r in desk.workbench.presentation.regions)
         child = moved.window()
 
         def grips(window):
@@ -193,18 +284,21 @@ def run():
         grid = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QTableView)
                                   and w.isVisible() and w.model() and w.model().rowCount() == 7), None))
         observed = set()
-        for key in ("light", "dark", "solar", "nord"):
+        for key in ("light", "dark", "solar", "gyldan"):
             theme = THEMES[key]
             wait(lambda: button(theme.label)).click()
             wait(lambda: desk.appearance.get().theme == key)
             wait(lambda: moved.palette().base().color().name() == theme.canvas)
             wait(lambda: grid.palette().base().color().name() == theme.window)
-            wait(lambda: grid.model().index(0, 0).data(Qt.ForegroundRole).color().name() == theme.accent)
+            wait(lambda: grid.model().index(0, 0).data(Qt.ForegroundRole).color().name() == theme.link)
             wait(lambda: theme.accent in header.styleSheet())
+            wait(lambda: {theme.selection or theme.panel, theme.text} <= selected_colors())
             assert grips(child) == [header]
             assert moved.text() == "draft"
             observed.add((moved.palette().base().color().name(), grid.palette().base().color().name()))
         assert len(observed) == 4
+        # The empty Console pane has collapsed. Drag back into the centre.
+        pane = main_window.findChild(QTabWidget, "main")
         assert header.visibleRegion().boundingRect() == header.rect()
         if app.platformName() == "windows":
             assert child.windowFlags() & Qt.ExpandedClientAreaHint
@@ -236,7 +330,7 @@ def run():
             # Fit within the offscreen Qt provider's 800 x 800 screen.
             main.resize(750, 690)
             wait(lambda: desk.window_size == (750, 690))
-        assert desk.appearance.get().theme == "nord"
+        assert desk.appearance.get().theme == "gyldan"
         assert not desk.errors, desk.errors
 
     def start(state, catalog):

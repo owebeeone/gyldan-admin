@@ -31,7 +31,7 @@ def rows_panel(ctx, heading: str, appearance=DESKTOP_THEME) -> None:
             with Qt.CQWidget(objectName="bar", minimumHeight=40, maximumHeight=40):
                 with Qt.CQHBoxLayout(contentsMargins=QMargins(14, 0, 10, 0), spacing=10):
                     Qt.CQLabel(heading if heading else (rows.title if rows.title else "Results"), objectName="key")
-                    Qt.CQLabel(chip[0], objectName="chip", styleSheet=chip_style(palette(theme), chip[1]) if isinstance(theme, str) else "",
+                    Qt.CQLabel(chip[0], objectName="chip", styleSheet=chip_style(palette(theme) if isinstance(theme, str) else theme.palette, chip[1]),
                                toolTip="The committed version of the rows shown below.")
                     Qt.CQLabel(plural(len(rows.rows), "row"), objectName="muted")
                     Qt.CQLabel(rows.last_change, objectName="faint mono",

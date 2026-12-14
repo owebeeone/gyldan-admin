@@ -96,7 +96,7 @@ def inspector_view(env) -> None:
                             Qt.CQLabel("", sizePolicy=GROW_H)
                             Qt.CQLabel(
                                 f"◆ pinned  {item.version}", objectName="chip", visible=item.version != "",
-                                styleSheet=chip_style(palette(theme), "accent") if isinstance(theme, str) else "",
+                                styleSheet=chip_style(palette(theme) if isinstance(theme, str) else theme.palette, "accent"),
                                 toolTip="Every value and reference hop here is read at this one committed version.",
                             )
                     Qt.CQLabel(item.uuid, objectName="faint mono", textInteractionFlags=SELECTABLE,

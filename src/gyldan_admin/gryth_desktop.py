@@ -8,7 +8,7 @@ from gryth import LinkField, Plugin, Tool, ToolLink
 from gryth_pyrolyze import Desktop, Navigation
 from gryth_pyrolyze.components import settings_plugin
 from pyrolyze.desktop import PanelItem
-from pyrolyze.magic_tabs import Applied, Rejected
+from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected
 
 from . import graph
 from .data import service, taps
@@ -29,14 +29,30 @@ def navigation(desk):
     yield from desk.host.windows()
 
 
-def title(tab):
-    p = tab.params
+def title(tab, p):
     if tab.tool_id == "gyldan.inspector":
         label = p.get("label") or p.get("uuid", "")[:8] or "Inspector"
         return label + (" · kept" if p.get("keep") else "")
     if tab.tool_id in ("gyldan.query", "gyldan.instances"):
-        return ": ".join(filter(None, (p.get("concept"), p.get("filter")))) or tab.tool.label
+        concept = p.get("concept")
+        if not concept:
+            return tab.tool.label
+        return f"{concept}: {p['filter']}" if p.get("filter") else concept
     return tab.title
+
+
+def with_console(node):
+    if isinstance(node, str):
+        return PaneGroup(("main", "pulse"), vertical=True, weights=(620, 250)) if node == "main" else node
+    return replace(node, children=tuple(with_console(child) for child in node.children))
+
+
+def with_inspector(layout):
+    # Preserve manual splits. Only the centre gives up space in the standard layout.
+    if (isinstance(layout, PaneGroup) and not layout.vertical
+            and len(layout.children) == 2 and layout.children[0] == "side"):
+        return PaneGroup((*layout.children, "detail"), weights=(330, 760, 400))
+    return PaneGroup((layout, "detail"), weights=(1090, 400))
 
 
 class Workbench(Desktop):
@@ -46,7 +62,10 @@ class Workbench(Desktop):
         super().__init__(
             graph.grok, backend=adapter.backend, store=store,
             navigation=Navigation(brand="Gyldan Gryth", content=navigation),
-            roles={"explorer": "side", "detail": "side", "pulse": "main"},
+            roles={"explorer": "side", "stage": "main", "detail": "detail", "pulse": "pulse", "crew": "detail"},
+            layout=PaneGroup(("side", "main"), weights=(330, 1160)),
+            lazy_panes={"detail": with_inspector, "pulse": with_console},
+            default_theme="gyldan",
             can_access=lambda _: False,
         )
         self.adapter = adapter
@@ -54,7 +73,6 @@ class Workbench(Desktop):
         self.pinned_version = None
         self.drafts = {}
         self.tabs = atom(DESKTOP_TABS, initial=())
-        self.update_appearance(theme="dark")
         self.add(settings_plugin)
         self.add(self.panels)
         self.setup = self.defaults
@@ -119,17 +137,18 @@ class Workbench(Desktop):
     def bind(self, request):
         binding = super().bind(request)
         tab = binding.context
-        tab.title = title(tab)
-        self.publish_tabs()
-        return replace(binding, title=tab.title)
+        params = tab.context.get_grip_consumer_context().get_or_create_consumer(self.keys.PARAMS)
 
-    def retarget(self, id, changes, **options):
-        if not super().retarget(id, changes, **options):
-            return False
-        tab = self.sessions[id]
-        tab.title = title(tab)
-        self.publish_tabs()
-        return True
+        def changed(values):
+            if values is None or tab.retired or tab.released:
+                return
+            label = title(tab, values)
+            tab.atoms[self.keys.TITLE].set(label)
+            self.publish_tabs()
+
+        tab.stack.callback(params.subscribe_priority(changed))
+        changed(tab.params)
+        return replace(binding, title=title(tab, tab.params))
 
     def open_panel(self, link):
         return self.open(ToolLink("gyldan." + link.tool_id, link.params),
@@ -179,6 +198,7 @@ class Workbench(Desktop):
             session.update(database_id=target.database_id, handle=target.handle)
         elif self.session.get("path") == path and self.read(CATALOG).state == "loading":
             session = self.session
+        data["gyldan_layout"] = 1
         data["gyldan"] = session
         return data
 
@@ -188,11 +208,38 @@ class Workbench(Desktop):
             isinstance(session.get(key, ""), str) for key in ("path", "database_id", "handle")
         ):
             raise ValueError("invalid Gyldan session")
+        if ("gyldan_layout" not in data and isinstance(data["layout"], dict)
+                and data["layout"].get("children") == ["main", "side"]):
+            # Migrate the old two-pane default without disturbing customised splits.
+            targets = {key: self.roles[tool.role] for key, tool in self.tools.items()
+                       if tool.role in self.roles}
+            data = dict(data, layout={"children": ["side", "main"], "vertical": False,
+                                      "weights": [330, 1160]},
+                        tabs=[dict(row, region=targets.get(row["tool"], row["region"]))
+                              for row in data["tabs"]])
         super().restore(data)
         self.session = session
 
     def read(self, grip):
         return self.grok.query(grip, self.main).get()
+
+    def sync_welcome(self):
+        # Match the original stage placeholder without stealing focus from another pane.
+        if self.stopping or self.resetting:
+            return
+        state = self.workbench.presentation
+        stage = next((r for r in state.regions if r.id == "main"), None)
+        if stage is None:
+            return
+        if len(stage.tabs) > 1:
+            for tab in stage.tabs:
+                if self.sessions[tab.id].tool_id == "gyldan.welcome":
+                    self.close(tab.id)
+        elif not stage.tabs and not any(t.tool_id == "gyldan.welcome" and not t.retired
+                                        for t in self.sessions.values()):
+            self.open(ToolLink("gyldan.welcome"))
+            if state.active is not None:
+                self.workbench.select(state.active)
 
     def start(self, catalog):
         service.start()
@@ -207,4 +254,8 @@ class Workbench(Desktop):
         schema = self.main.get_or_create_consumer(SCHEMA)
         self.stack.callback(schema.subscribe_priority(lambda _: None))
         windows = self.main.get_or_create_consumer(self.keys.WINDOWS)
-        self.stack.callback(windows.subscribe_priority(lambda _: self.publish_tabs()))
+        def windows_changed(_):
+            self.publish_tabs()
+            self.delivery.post(self.sync_welcome)
+
+        self.stack.callback(windows.subscribe_priority(windows_changed))

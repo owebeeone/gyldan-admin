@@ -38,6 +38,14 @@ Tests: `uv pip install --python .venv pytest` then `.venv/Scripts/python -m pyte
 
 ## Compare with Gryth
 
+In Handles, Map shows parents above children, Force lets connected nodes settle
+around one another, and Tree provides keyboard-accessible buttons. All three
+select the same database handle. Scroll over the graph to zoom and press Home
+to fit. The active handle details include every parent and full-ID copy actions.
+Settings opens in the right-hand column, alongside Inspector. Console opens
+beneath the centre pane. Empty detail and console panes collapse automatically.
+Gyldan Dark is the default for new sessions.
+
 The original `gyldan-admin` and the separate `gyldan-admin-gryth` command
 accept the same positional catalog directory. Use the folder containing the
 journals. The selected catalog opens at startup. A lone database is selected
@@ -46,7 +54,7 @@ automatically. With several databases, choose one in **Catalog**.
 Gryth is still in development. Install the `gryth` extra in a second
 environment with matching development wheels. Place the wheels for
 `grip-core-py` 0.1.0, `grip-pyrolyze` 0.1.2, `pyrolyze` 0.1.4,
-`pyrolyze-qt6` 0.1.3 and `pyrolyze-gryth` 0.1.0 in `scratch/wheels`.
+`pyrolyze-qt6` 0.1.3, `pyrolyze-graph` 0.1.0 and `pyrolyze-gryth` 0.1.0 in `scratch/wheels`.
 Build these wheels together from a checkout where the host provides
 floating-window grips for custom components, `ui_guard` delivery and main
 window size persistence. Older development builds
