@@ -251,4 +251,4 @@ refuses more than one parent per handle and does not report a handle's mode
 
 `gyldan-admin` uses the public Python APIs of the released `gyldan` package
 (`gyldan_shared`, `gyldan_core`) and nothing else from the Gyldan source tree.
-This build pins `gyldan==0.0.0a14`.
+This build pins `gyldan==0.0.0a15`.

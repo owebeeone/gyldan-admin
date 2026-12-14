@@ -9,7 +9,7 @@ description = "Gyldan Workbench: a local administration and diagnostic tool for 
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "gyldan==0.0.0a14",
+    "gyldan==0.0.0a15",
     "grip-pyrolyze>=0.1.2,<0.2",
     "grip-core-py>=0.1.1,<0.2",
     "pyrolyze-qt6>=0.1.4,<0.2",
