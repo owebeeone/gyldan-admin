@@ -201,8 +201,10 @@ Then import it in `gyldan_admin/plugins/__init__.py`.
 
 ## Original desktop implementation notes
 
-Also tested against `pyrolyze 0.1.3`, `pyrolyze-qt6 0.1.2`, `grip-pyrolyze 0.1.1`
-and `grip-core-py 0.1.0`.
+The original desktop used `pyrolyze 0.1.0`, `pyrolyze-qt6 0.1.1`,
+`grip-pyrolyze 0.1.0rc3` and `grip-core-py 0.1.0rc2`. The standalone
+Workbench has since been tested with `pyrolyze 0.1.3`, `pyrolyze-qt6 0.1.2`,
+`grip-pyrolyze 0.1.1` and `grip-core-py 0.1.0`.
 
 - The frame is native Qt and each pane is a separate PyRolyze root. Splitters
   and tab widgets take declared children, but the shell moves tabs
