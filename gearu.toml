@@ -1,0 +1,19 @@
+[project]
+name = "gyldan-admin"
+branch = "main"
+remote = "origin"
+tag_prefix = "v"
+prerelease_style = "pep440"
+github_repo = "owebeeone/gyldan-admin"
+
+[python]
+version = "static"
+manifest = "pyproject.toml"
+
+[release]
+# Builds, tests against the built wheel with published dependencies only, and
+# smoke-tests fresh wheel/sdist installs. Release dependencies first.
+checks = [
+    ["uv", "run", "--no-project", "--python", "3.14", "python", "scripts/check_release.py"],
+]
+github_notes = "gyldan-admin {tag}"

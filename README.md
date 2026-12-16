@@ -51,20 +51,13 @@ accept the same positional catalog directory. Use the folder containing the
 journals. The selected catalog opens at startup. A lone database is selected
 automatically. With several databases, choose one in **Catalog**.
 
-Gryth is still in development. Install the `gryth` extra in a second
-environment with matching development wheels. Place the wheels for
-`grip-core-py` 0.1.0, `grip-pyrolyze` 0.1.2, `pyrolyze` 0.1.4,
-`pyrolyze-qt6` 0.1.3, `pyrolyze-graph` 0.1.0 and `pyrolyze-gryth` 0.1.0 in `scratch/wheels`.
-Build these wheels together from a checkout where the host provides
-floating-window grips for custom components, `ui_guard` delivery and main
-window size persistence. Older development builds
-with the same version numbers only supplied grips for built-in forms.
+Install the optional desktop with `python -m pip install "gyldan-admin[gryth]==0.0.0a1"` on Python 3.14. To run tests from a checkout, use a separate environment.
 The distribution is `pyrolyze-gryth[qt6]`. It provides the `gryth` and
 `gryth_pyrolyze` imports. No example plugins or demo launcher are needed.
 
 ```sh
 uv venv --python 3.14 scratch/host-venv
-uv pip install --python scratch/host-venv --find-links scratch/wheels -e ".[gryth]" pytest
+uv pip install --python scratch/host-venv -e ".[gryth]" pytest
 scratch/host-venv/Scripts/gyldan-admin-gryth sample-data
 scratch/host-venv/Scripts/python -m pytest tests
 ```
@@ -249,7 +242,7 @@ Workbench has since been tested with `pyrolyze 0.1.3`, `pyrolyze-qt6 0.1.2`,
 
 ## Dependencies on Gyldan
 
-`gyldan 0.0.0a13` resolves only `main` through `get_handle` and
+`gyldan 0.0.0a13` resolved only `main` through `get_handle` and
 `Catalog.open_changes`. A child handle is found by walking the handle iterator
 from `main`, and its tables are refreshed by polling its committed version once
 a second and re-evaluating the selection when it advances. The release also
@@ -258,4 +251,4 @@ refuses more than one parent per handle and does not report a handle's mode
 
 `gyldan-admin` uses the public Python APIs of the released `gyldan` package
 (`gyldan_shared`, `gyldan_core`) and nothing else from the Gyldan source tree.
-This build pins `gyldan==0.0.0a13`.
+This build pins `gyldan==0.0.0a15`.
