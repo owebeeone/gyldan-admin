@@ -14,7 +14,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QHeaderView, QTableView, QWidget
 
 from ..data.grips import ROWS
-from ..data.model import ABSENT, Row, RowSet, short
+from ..data.model import ABSENT, LABEL_FIELDS, Row, RowSet, short
 from ..view_contract import ToolLink
 from ..shell.theme import palette
 
@@ -40,6 +40,9 @@ class RowsModel(QAbstractTableModel):
         self._flash.setInterval(FLASH_MS)
         self._flash.timeout.connect(self._clear_flash)
         self.rowset = RowSet()
+        self.show_concept = False
+        self.sort_column = -1
+        self.sort_order = Qt.SortOrder.AscendingOrder
         self.watches: list[Any] = []  # stops for the grip watches feeding the model
 
     def set_theme(self, appearance) -> None:
@@ -52,27 +55,80 @@ class RowsModel(QAbstractTableModel):
         self.rowset = rowset
         if rowset.state == "loading" and not rowset.rows and self._rows:
             return  # keep showing the previous rows until the snapshot lands
+        # Track a property by name across changes to the query's column set.
+        if self.sort_column >= len(FIXED_COLUMNS):
+            field = self._columns[self.sort_column - len(FIXED_COLUMNS)]
+            self.sort_column = (len(FIXED_COLUMNS) + rowset.columns.index(field)
+                                if field in rowset.columns else -1)
+        # Keep the concept column when it also explains how a query matched.
+        show_concept = any(
+            row.concept != rowset.rows[0].concept or any(rule not in ("all", "match") for rule in row.rules)
+            for row in rowset.rows
+        )
+        if not show_concept and self.sort_column == 1:
+            self.sort_column = -1
+        reset_columns = rowset.columns != self._columns or show_concept != self.show_concept
+        self.show_concept = show_concept
+        self._apply(rowset, reset_columns)
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        if not -1 <= column < self.columnCount():
+            return
+        self.sort_column, self.sort_order = column, order
+        if self.rowset.rows:
+            self._apply(self.rowset, False)
+
+    def _ordered(self, rowset: RowSet) -> tuple[Row, ...]:
+        column = self.sort_column
+        if column < 0:
+            return rowset.rows
+        descending = self.sort_order == Qt.SortOrder.DescendingOrder
+        if column == 0:
+            return tuple(sorted(rowset.rows, key=lambda row: row.uuid, reverse=descending))
+        if column == 1:
+            return tuple(sorted(rowset.rows, key=lambda row: row.concept.casefold(), reverse=descending))
+        field = rowset.columns[column - len(FIXED_COLUMNS)]
+
+        def key(row):
+            cell = row.cells[field]
+            if cell.kind == "ref":
+                return ("ref", cell.text.casefold(), cell.ref)
+            if cell.kind in ("number", "bigint"):
+                return ("number", cell.sort if cell.sort is not None else float(cell.text))
+            return (cell.kind, cell.sort if cell.sort is not None else cell.text.casefold())
+
+        present, missing = [], []
+        for row in rowset.rows:
+            cell = row.cells.get(field, ABSENT)
+            (missing if cell.kind in ("absent", "null", "empty-ref") else present).append(row)
+        present.sort(key=key, reverse=descending)
+        return tuple(present + missing)
+
+    def _apply(self, rowset: RowSet, reset_columns: bool) -> None:
+        rows = self._ordered(rowset)
         same_shape = (
-            rowset.columns == self._columns and len(rowset.rows) == len(self._rows)
-            and all(new.uuid == old.uuid for new, old in zip(rowset.rows, self._rows))
+            not reset_columns and len(rows) == len(self._rows)
+            and all(new.uuid == old.uuid for new, old in zip(rows, self._rows))
         )
         self._touched = rowset.touched
         if same_shape:
-            changed = [i for i, (new, old) in enumerate(zip(rowset.rows, self._rows)) if new.stamp != old.stamp]
-            self._rows = rowset.rows
+            changed = [i for i, (new, old) in enumerate(zip(rows, self._rows)) if new.stamp != old.stamp]
+            self._rows = rows
             for index in changed:
                 self.dataChanged.emit(self.index(index, 0), self.index(index, self.columnCount() - 1))
         else:
             self.layoutAboutToBeChanged.emit()
-            old_uuids = [self._rows[index.row()].uuid if index.row() < len(self._rows) else "" for index in self.persistentIndexList()]
             old_indexes = self.persistentIndexList()
-            reset_columns = rowset.columns != self._columns
-            self._rows, self._columns = rowset.rows, rowset.columns
+            old_rows = self._rows
+            self._rows, self._columns = rows, rowset.columns
             position = {row.uuid: number for number, row in enumerate(self._rows)}
-            for index, uuid in zip(old_indexes, old_uuids):
-                number = position.get(uuid)
-                self.changePersistentIndex(
-                    index, self.index(number, index.column()) if number is not None and not reset_columns else QModelIndex())
+            # Move selections together so a swap cannot remap the same index twice.
+            moved = []
+            for index in old_indexes:
+                number = position.get(old_rows[index.row()].uuid)
+                moved.append(self.index(number, index.column())
+                             if number is not None and index.column() < self.columnCount() else QModelIndex())
+            self.changePersistentIndexList(old_indexes, moved)
             self.layoutChanged.emit()
             if reset_columns:
                 self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, max(0, self.columnCount() - 1))
@@ -182,14 +238,33 @@ def attach_rows_model(ctx: Any, appearance: Any, view: QTableView) -> None:
     view.verticalHeader().setDefaultSectionSize(30)
     header = view.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-    header.setStretchLastSection(True)
+    header.setStretchLastSection(False)
+    header.setMinimumSectionSize(64)
     header.setDefaultSectionSize(150)
     header.setHighlightSections(False)
+    header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+    view.setSortingEnabled(True)
+    view.setColumnHidden(1, True)
 
     def fit() -> None:
+        # A previous stretch width includes the spare viewport space. Measure
+        # intrinsic sizes before choosing the flexible label for this result.
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        view.setColumnHidden(1, not model.show_concept)
+        if header.sortIndicatorSection() != model.sort_column:
+            header.setSortIndicator(model.sort_column, model.sort_order)
         view.resizeColumnsToContents()
         for column in range(model.columnCount()):
-            view.setColumnWidth(column, max(90, min(320, view.columnWidth(column) + 18)))
+            if not view.isColumnHidden(column):
+                view.setColumnWidth(column, min(320, view.columnWidth(column) + 12))
+
+        columns = model.rowset.columns
+        label = next((key for key in LABEL_FIELDS if key in columns), None)
+        if label is None:
+            label = next((key for key in columns
+                          if any(row.cells.get(key, ABSENT).kind == "ref" for row in model.rowset.rows)), None)
+        flexible = len(FIXED_COLUMNS) + columns.index(label) if label else 0
+        header.setSectionResizeMode(flexible, QHeaderView.ResizeMode.Stretch)
 
     model.columns_reset.connect(fit, Qt.ConnectionType.QueuedConnection)
     model.watches = [ctx.watch(ROWS, model.set_rows), ctx.watch(appearance, model.set_theme)]

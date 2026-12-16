@@ -395,9 +395,9 @@ def test_rows_table_wires_its_model_and_double_click_in_the_view(bench):
 
     app = bench[0]
     opened: list = []
-    rowset = RowSet(state="once", columns=("name",), raw_version=7,
-                    rows=(Row("u-1", "Loan", {"name": Cell("first", "string")}),
-                          Row("u-2", "Loan", {"name": Cell("second", "string")})))
+    rowset = RowSet(state="once", columns=("name", "threads"), raw_version=7,
+                    rows=(Row("u-1", "Loan", {"name": Cell("first", "string"), "threads": Cell("123", "number")}),
+                          Row("u-2", "Loan", {"name": Cell("second", "string"), "threads": Cell("8", "number")})))
     context = rt.main.get_or_create_child_context("test:rows-panel")
     taps = [create_atom_value_tap(ROWS, initial=rowset), create_atom_value_tap(DESKTOP_OPEN_TOOL, initial=opened.append)]
     for tap in taps:
@@ -409,9 +409,52 @@ def test_rows_table_wires_its_model_and_double_click_in_the_view(bench):
         model = view.model()
         assert isinstance(model, RowsModel)
         pump(app, lambda: model.rowCount() == 2, message="rows in the model")
+        root.widget.resize(1200, 400)
+        root.widget.show()
+        pump(app, lambda: view.columnWidth(2) > 400, message="name absorbs spare width")
+        count_width, name_width = view.columnWidth(3), view.columnWidth(2)
+        assert view.sizeHintForColumn(3) <= count_width < 180
+        root.widget.resize(690, 400)
+        pump(app, lambda: view.columnWidth(2) < name_width, message="name shrinks")
+        assert view.columnWidth(3) == count_width
+        assert view.columnViewportPosition(3) + count_width <= view.viewport().width()
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import QPoint
+
+        header = view.horizontalHeader()
+        def click(column):
+            x = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+            QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=QPoint(x, header.height() // 2))
+            app.processEvents()
+
+        assert view.isColumnHidden(1)
+        view.setCurrentIndex(model.index(1, 0))
+        click(3)
+        assert model.row(0).uuid == "u-2"  # 8 precedes 123
+        assert view.currentIndex().row() == 0
+        click(3)
+        assert model.row(0).uuid == "u-1"
+        assert view.currentIndex().row() == 1
         view.doubleClicked.emit(model.index(1, 0))
         pump(app, lambda: opened, message="inspector opened")
         assert opened == [ToolLink("inspector", {"uuid": "u-2"}, {"version": 7})]
+        mixed = RowSet(state="live", columns=("name", "threads"), raw_version=8, rows=(
+            Row("u-1", "Loan", {"name": Cell("Zebra", "ref", ref="a"), "threads": Cell("3", "number", sort=3)}, stamp=1),
+            Row("u-2", "Book", {"name": Cell("Apple", "ref", ref="z"), "threads": Cell("9", "number", sort=9)}, stamp=1),
+            Row("u-3", "Book", {}),
+        ))
+        taps[0].set(mixed)
+        pump(app, lambda: not view.isColumnHidden(1), message="mixed results show concept")
+        assert [model.row(i).uuid for i in range(3)] == ["u-2", "u-1", "u-3"]
+        click(0)
+        assert model.row(0).uuid == "u-1"
+        click(1)
+        assert model.row(0).concept == "Book"
+        click(2)
+        assert model.row(0).uuid == "u-2"
+        view.doubleClicked.emit(model.index(0, 2))
+        pump(app, lambda: len(opened) == 2, message="sorted reference opened")
+        assert opened[-1] == ToolLink("inspector", {"uuid": "z"}, {"version": 8})
         assert ctx.drip(ROWS).has_subscribers()
     finally:
         root.close()
