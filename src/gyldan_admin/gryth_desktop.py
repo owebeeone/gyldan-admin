@@ -166,9 +166,9 @@ class Workbench(Desktop):
 
     def open_panel(self, link):
         return self.open(ToolLink("gyldan." + link.tool_id, link.params),
-                         pinned_version=link.transient.get("version"))
+                         pinned_version=link.transient.get("version"), beside=link.transient.get("beside"))
 
-    def open(self, link, *, pinned_version=None, **options):
+    def open(self, link, *, pinned_version=None, beside=None, **options):
         if self.stopping or self.resetting:
             return Rejected("desktop closing")
         # The native tools menu can invoke any registered tool without
@@ -179,7 +179,15 @@ class Workbench(Desktop):
             link = self.checked(link)
         except (TypeError, ValueError):
             return Rejected("invalid tool link")
-        for tab in self.sessions.values():
+        region = None
+        if beside is not None:
+            if not self.live(beside):
+                return Rejected("missing source")
+            arrangement = self.workbench.presentation
+            region = next((pane.id for pane in arrangement.regions if any(tab.id == beside for tab in pane.tabs)), None)
+            if region is None:
+                region = next((host.home for host in arrangement.floating if host.tab.id == beside), None)
+        for tab in self.sessions.values() if beside is None else ():
             if tab.retired or tab.tool_id != link.tool_id:
                 continue
             if link.tool_id == "gyldan.query":
@@ -199,6 +207,8 @@ class Workbench(Desktop):
         # Gryth binds synchronously. Never put a Core version in a JSON link.
         self.pinned_version = pinned_version
         try:
+            if region is not None:
+                options["region"] = region
             return super().open(link, **options)
         finally:
             self.pinned_version = None

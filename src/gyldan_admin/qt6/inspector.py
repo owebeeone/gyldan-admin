@@ -11,8 +11,8 @@ from PySide6.QtCore import QMargins
 from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
-from gyldan_admin.data.grips import INSPECTION, INSPECTION_CMD
-from gyldan_admin.view_contract import DESKTOP_SET_TAB_PARAMS, DESKTOP_TABS
+from gyldan_admin.data.grips import CATALOG_CMD, HANDLE_LINK_ERROR, INSPECTION, INSPECTION_CMD
+from gyldan_admin.view_contract import DESKTOP_OPEN_TOOL, DESKTOP_SET_TAB_PARAMS, DESKTOP_TABS, ToolLink
 from gyldan_admin.shell.theme import palette
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, chip_style, launch
 
@@ -35,21 +35,34 @@ def _kept(tabs, tab_id: str) -> bool:
     return False
 
 
+def _follow_reference(env, version, uuid: str) -> None:
+    ctx = env.ctx
+    if _kept(ctx.get(DESKTOP_TABS), env.tab_id):
+        link = ToolLink("inspector", {"uuid": uuid}, {"version": version, "beside": env.tab_id})
+        launch(ctx.get(DESKTOP_OPEN_TOOL), link)
+    else:
+        call(ctx.get(INSPECTION_CMD), "follow", uuid)
+
+
 @pyrolyze
-def value_cell(cell, cmd, label: str, resolved: bool) -> None:
+def value_cell(cell, follow, open_handle, kept: bool, label: str, resolved: bool) -> None:
     if cell.kind == "ref" and resolved:
-        Qt.CQPushButton(f"→ {label}", objectName="link", toolTip=f"{cell.ref}\nFollow in this same view",
-                        on_clicked=partial(call, cmd, "follow", cell.ref))
+        action = "Open in another Inspector at this version" if kept else "Follow in this same view"
+        Qt.CQPushButton(f"→ {label}", objectName="link", toolTip=f"{cell.ref}\n{action}",
+                        on_clicked=partial(follow, cell.ref))
     if cell.kind == "ref" and not resolved:
         Qt.CQLabel(f"▲ {cell.ref}", objectName="warn mono", toolTip="This target cannot be resolved in this view.",
                    textInteractionFlags=SELECTABLE)
-    if cell.kind != "ref":
+    if cell.kind == "handle":
+        Qt.CQPushButton(f"→ {cell.text}", objectName="link", toolTip="Use this handle for all tools",
+                        accessibleName=f"Use handle {cell.text}", on_clicked=partial(open_handle, cell.ref))
+    if cell.kind not in ("ref", "handle"):
         Qt.CQLabel(VALUE_TEXT.get(cell.kind, cell.text), objectName=VALUE_CLASS.get(cell.kind, "value"),
-                   wordWrap=True, textInteractionFlags=SELECTABLE)
+                   wordWrap=True, sizePolicy=GROW_H, textInteractionFlags=SELECTABLE)
 
 
 @pyrolyze
-def field_row(field, cmd) -> None:
+def field_row(field, follow, open_handle, kept: bool) -> None:
     with Qt.CQWidget(objectName="row"):
         with Qt.CQHBoxLayout(contentsMargins=QMargins(14, 7, 14, 7), spacing=10):
             with Qt.CQWidget(minimumWidth=128, maximumWidth=128):
@@ -63,16 +76,14 @@ def field_row(field, cmd) -> None:
             with Qt.CQWidget(sizePolicy=GROW_H):
                 with Qt.CQVBoxLayout(contentsMargins=NO_MARGIN, spacing=2):
                     if not field.keyed:
-                        value_cell(field.cell, cmd, field.ref_label, field.resolved)
+                        value_cell(field.cell, follow, open_handle, kept, field.ref_label, field.resolved)
                     if field.keyed and len(field.entries) == 0:
                         Qt.CQLabel("— no entries", objectName="faint")
                     for entry in keyed(field.entries, key=lambda entry: entry.key):
                         with Qt.CQWidget():
                             with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=8):
                                 Qt.CQLabel(entry.key, objectName="muted mono", minimumWidth=70)
-                                Qt.CQLabel(VALUE_TEXT.get(entry.cell.kind, entry.cell.text),
-                                           objectName=VALUE_CLASS.get(entry.cell.kind, "value"),
-                                           sizePolicy=GROW_H, textInteractionFlags=SELECTABLE)
+                                value_cell(entry.cell, follow, open_handle, kept, entry.ref_label, entry.resolved)
 
 
 @pyrolyze
@@ -80,10 +91,17 @@ def inspector_view(env) -> None:
     ctx = env.ctx
     item = use_grip(INSPECTION, ctx)
     cmd = use_grip(INSPECTION_CMD, ctx)
+    catalog = use_grip(CATALOG_CMD, ctx)
+    linked_tab, linked_record, handle_error = use_grip(HANDLE_LINK_ERROR, ctx)
     theme = use_grip(env.appearance, ctx)
     tabs = use_grip(DESKTOP_TABS, ctx)
     set_params = use_grip(DESKTOP_SET_TAB_PARAMS, ctx)
     kept = _kept(tabs, env.tab_id)
+    follow = partial(_follow_reference, env, item.raw_version)
+
+    def open_handle(handle_id):
+        call(catalog, "follow_handle", handle_id, env.tab_id, item.uuid)
+
     with Qt.CQWidget(objectName="surface"):
         with Qt.CQVBoxLayout(contentsMargins=NO_MARGIN, spacing=0):
             with Qt.CQWidget(objectName="bar"):
@@ -124,9 +142,11 @@ def inspector_view(env) -> None:
                 Qt.CQLabel("Reading…", objectName="muted pad")
             if item.state == "error":
                 Qt.CQLabel(item.message, objectName="error pad", wordWrap=True)
+            if handle_error and linked_tab == env.tab_id and linked_record == item.uuid:
+                Qt.CQLabel(handle_error, objectName="error pad", wordWrap=True)
             with Qt.CQScrollArea(widgetResizable=True, objectName="surface", horizontalScrollBarPolicy=NO_BAR):
                 with Qt.CQWidget(objectName="surface"):
                     with Qt.CQVBoxLayout(contentsMargins=NO_MARGIN, spacing=0):
                         for field in keyed(item.fields, key=lambda field: field.name):
-                            field_row(field, cmd)
+                            field_row(field, follow, open_handle, kept)
                         Qt.CQLabel("", sizePolicy=GROW_V)

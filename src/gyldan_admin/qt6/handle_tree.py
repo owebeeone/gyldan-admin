@@ -95,7 +95,7 @@ def handle_graph(handles, selected, appearance, mode):
 def choose_handle(handles, cmd, identity):
     handle = next((h for h in handles if h.id == identity), None)
     if handle:
-        call(cmd, "select_handle", handle.key)
+        call(cmd, "select_handle", handle.key, handle.path)
 
 
 @pyrolyze
@@ -143,7 +143,7 @@ def handles_view(env):
                             cursor=Core.PointingHandCursor, sizePolicy=ROW, minimumHeight=36,
                             accessibleName=handle.label, accessibleDescription="Use this handle for all tools",
                             toolTip=handle.id + "\n" + handle.version,
-                            on_clicked=partial(call, cmd, "select_handle", handle.key),
+                            on_clicked=partial(call, cmd, "select_handle", handle.key, handle.path),
                         )
                 Qt.CQWidget(objectName="treeSpacer", minimumHeight=6, maximumHeight=6)
                 if selected is not None:

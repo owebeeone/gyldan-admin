@@ -269,8 +269,12 @@ class Desktop(QMainWindow):
         if tool is None:
             self.notice(f"No plugin provides the tool '{link.tool_id}'.")
             return
+        beside = link.transient.get("beside")
+        origin = self._tabs.get(beside) if beside is not None else None
+        if beside is not None and origin is None:
+            return
         params = dict(link.params)
-        existing = [tab for tab in self._tabs.values() if tab.record.tool_id == link.tool_id]
+        existing = [] if origin else [tab for tab in self._tabs.values() if tab.record.tool_id == link.tool_id]
         chosen: _Tab | None = None
         if tool.reuse == "single" and existing:
             chosen = existing[0]
@@ -285,7 +289,10 @@ class Desktop(QMainWindow):
                 self.set_tab_params(chosen.record.id, params)
             self._focus(chosen)
             return
-        record = TabRecord(uuid.uuid4().hex[:10], link.tool_id, tool.role if tool.role in ROLES else "stage", params)
+        area = tool.role if tool.role in ROLES else "stage"
+        if origin is not None:
+            area = origin.record.area
+        record = TabRecord(uuid.uuid4().hex[:10], link.tool_id, area, params)
         self._focus(self._mount(record, dict(link.transient)))
         self._changed()
 

@@ -19,9 +19,10 @@ from typing import Any
 import gyldan_shared as shared
 from gyldan_core import DatabaseRefused, graph
 from gyldan_core.builtins import ROOT_CONCEPT_ID
+from gyldan_core.errors import NotAcceptable, NotThere
 
 from .model import (
-    ABSENT, ConceptInfo, DbInfo, Entry, Field, HandleInfo, Inspection, PropInfo, Row, Target,
+    ABSENT, Cell, ConceptInfo, DbInfo, Entry, Field, HandleInfo, Inspection, PropInfo, Row, Target,
     cell_of, short, version_text,
 )
 
@@ -29,15 +30,21 @@ BUILTIN_CONCEPTS = frozenset({"concept", "property"})
 POLL_SECONDS = 1.0
 
 
-def resolve_handle(session, handle: str):
-    """``main`` by name, or a descendant by UUID.
-
-    gyldan 0.0.0a13 resolves only ``main`` through ``get_handle``; a child is
-    reached by walking the handle iterator from it.
-    """
+def resolve_handle(session, handle: str, path: tuple[str, ...] = ()):
+    """Open a child directly, or follow its known path through the tree."""
     main = session.get_handle("main")
-    if handle == "main":
+    if handle == "main" or handle == main.get_id():
         return main
+    route = path if path and path[-1] == handle else (handle,)
+    try:
+        selected = main
+        for child in route:
+            selected = selected.child_by_id(child)
+        return selected
+    except NotThere:
+        pass  # A restored nested selection may have no path, or its old path may be stale.
+    except NotAcceptable as error:
+        raise LookupError(f"handle {short(handle)} is not in this database") from error
     for item in main.iterator():
         if item.get_id() == handle:
             return item
@@ -85,11 +92,11 @@ class Sessions:
             if session is None or session.is_closed():
                 session = shared.Catalog(target.path).open(database_id=target.database_id, read_only=True)
                 self._sessions[key] = session
-        return resolve_handle(session, target.handle)
+        return resolve_handle(session, target.handle, target.handle_path)
 
     def root(self, target: Target):
         """The live read-only ``main`` handle of the target's database."""
-        return self.reader(replace(target, handle="main"))
+        return self.reader(replace(target, handle="main", handle_path=()))
 
     def release(self, target: Target | None) -> None:
         """Close the shared session of ``target``'s database. Blocking."""
@@ -125,7 +132,7 @@ async def deliveries(target: Target, selection: graph.Selection, params: dict | 
     catalog = shared.Catalog(target.path)
     database = await asyncio.to_thread(catalog.open, database_id=target.database_id, read_only=True)
     try:
-        reader = await asyncio.to_thread(resolve_handle, database, target.handle)
+        reader = await asyncio.to_thread(resolve_handle, database, target.handle, target.handle_path)
         if target.handle == "main":
             async with catalog.open_changes(target.database_id, handle="main", interval=0.5) as changes,                     aclosing(graph.watch_selection(changes, reader, selection, params)) as deltas:
                 async for delta in deltas:
@@ -197,14 +204,18 @@ def read_handles(root) -> tuple[HandleInfo, ...]:
              for handle in root.iterator()]
     root_id = root.get_id()
     depth: dict[str, int] = {}
+    paths: dict[str, tuple[str, ...]] = {root_id: ()}
     handles = []
     for identity, parents, version in found:
         depth[identity] = 1 + max((depth.get(parent, 0) for parent in parents), default=-1)
+        if identity != root_id:
+            route = min((paths[parent] for parent in parents if parent in paths), key=len, default=())
+            paths[identity] = (*route, identity)
         handles.append(HandleInfo(
             id=identity, label="main" if identity == root_id else short(identity),
             key="main" if identity == root_id else identity, depth=depth[identity], parents=parents,
             children=sum(1 for _id, others, _version in found if identity in others),
-            version=version_text(version), change=version.layers[0].change_number,
+            version=version_text(version), change=version.layers[0].change_number, path=paths[identity],
         ))
     return tuple(handles)
 
@@ -247,9 +258,21 @@ def _label(record) -> str:
     return short(record.get_instance_id())
 
 
+def _inspect_entry(view, key: str, cell: Cell, names: dict[str, str]) -> Entry:
+    if cell.kind != "ref":
+        return Entry(key, cell)
+    try:
+        record = view.get_instance(cell.ref)
+    except Exception:
+        return Entry(key, cell, resolved=False)
+    name = names.get(record.get_concept_id())
+    label = _label(record)
+    return Entry(key, cell, ref_label=f"{name} · {label}" if name else label)
+
+
 def inspect(view, uuid: str, trail: tuple[tuple[str, str], ...], pinned: bool) -> Inspection:
     """Read one object, its schema and its reference labels through ``view``."""
-    version = version_text(view.get_version())
+    raw_version = view.get_version()
     record = view.get_instance(uuid)
     concept = view.get_instance(record.get_concept_id())
     names = None
@@ -268,11 +291,16 @@ def inspect(view, uuid: str, trail: tuple[tuple[str, str], ...], pinned: bool) -
         cell = ABSENT
         if shape:
             keys = record.get_property_keys(prop_name)
+            if keys and type_name == "reference" and names is None:
+                names = concept_names(view)
+            entry_type = _text(definition, "element_type" if shape == "list" else "value_type") or type_name
             entries = tuple(
-                Entry(str(key.value), cell_of(record.get_keyed_property(prop_name, key))) for key in keys
+                _inspect_entry(view, str(key.value), cell_of(record.get_keyed_property(prop_name, key), entry_type),
+                               names or {})
+                for key in keys
             )
         else:
-            cell = cell_of(record.get_property_or(prop_name))
+            cell = cell_of(record.get_property_or(prop_name), type_name)
         ref_label, resolved = "", True
         if cell.kind == "ref":
             try:
@@ -286,5 +314,5 @@ def inspect(view, uuid: str, trail: tuple[tuple[str, str], ...], pinned: bool) -
         ))
     return Inspection(
         state="ready", uuid=uuid, label=_label(record), concept=_text(concept, "name"),
-        version=version, fields=tuple(fields), trail=trail, pinned=pinned,
+        version=version_text(raw_version), fields=tuple(fields), trail=trail, pinned=pinned, raw_version=raw_version,
     )

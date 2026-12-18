@@ -173,6 +173,91 @@ def test_inspector_stays_pinned_and_follows_references(bench):
     assert len(tabs(desktop, "inspector")) == 2
 
 
+def test_inspector_follows_a_folder_entry_at_the_same_version_and_respects_keep(bench):
+    from uuid import uuid4
+
+    import gyldan_shared as shared
+
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import CATALOG_CMD, HANDLE_LINK_ERROR, INSPECTION, SCHEMA, TARGET
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, catalog, _state = bench
+    folder = bucket = ""
+    missing_handle = str(uuid4())
+    with shared.Catalog(catalog).open(name="library", read_only=True) as database:
+        root = database.get_handle()
+        root_id = root.get_id()
+        handle_id = next(handle.get_id() for handle in root.iterator() if root_id in handle.get_parent_ids())
+
+    def add_folder(handle):
+        nonlocal folder, bucket
+        handle.install_folders()
+        handle.define_concept("Bucket", {"handle_id": "handle", "missing_handle": "handle"},
+                              extends=("FolderEntry",))
+        folder = handle.create_record("Folder", {"name": "Local"})
+        bucket = handle.create_record("Bucket", {"name": "Local sample", "handle_id": handle_id,
+                                                 "missing_handle": missing_handle})
+        handle.add_to_folder(folder, bucket)
+
+    commit(catalog, add_folder)
+    desktop.open_tool(ToolLink("inspector", {"uuid": folder}))
+    tab = next(tab for tab in tabs(desktop, "inspector") if tab.record.params["uuid"] == folder)
+    ctx = UiCtx(tab.context)
+    pump(app, lambda: ctx.get(INSPECTION).state == "ready", message="folder inspection")
+    version = ctx.get(INSPECTION).version
+    link = "→ Bucket · Local sample"
+    pump(app, lambda: any(button.text() == link for button in tab.widget.findChildren(QPushButton)),
+         message="folder entry link")
+    next(button for button in tab.widget.findChildren(QPushButton) if button.text() == link).click()
+    pump(app, lambda: ctx.get(INSPECTION).uuid == bucket and ctx.get(INSPECTION).state == "ready",
+         message="bucket inspection")
+    assert ctx.get(INSPECTION).version == version
+    back = next(button for button in tab.widget.findChildren(QPushButton) if button.text() == "◂ Back")
+    pump(app, back.isEnabled, message="Back enabled")
+    back.click()
+    pump(app, lambda: ctx.get(INSPECTION).uuid == folder and ctx.get(INSPECTION).state == "ready",
+         message="back to folder")
+    assert ctx.get(INSPECTION).version == version
+
+    next(button for button in tab.widget.findChildren(QPushButton) if button.text() == "Keep").click()
+    pump(app, lambda: tab.record.params.get("keep"), message="folder kept")
+    desktop.move_tab(tab.record.id, "stage")
+    commit(catalog, lambda handle: handle.set(bucket, "name", "New sample name"))
+    existing = {inspector.record.id for inspector in tabs(desktop, "inspector")}
+    entry = next(button for button in tab.widget.findChildren(QPushButton) if button.text() == link)
+    entry.click()
+    pump(app, lambda: any(inspector.record.id not in existing for inspector in tabs(desktop, "inspector")),
+         message="separate Inspector for Bucket")
+    child = next(inspector for inspector in tabs(desktop, "inspector") if inspector.record.id not in existing)
+    child_ctx = UiCtx(child.context)
+    pump(app, lambda: child_ctx.get(INSPECTION).state == "ready", message="Bucket preview ready")
+    inspected = child_ctx.get(INSPECTION)
+    assert (inspected.uuid, inspected.version, inspected.label) == (bucket, version, "Local sample")
+    assert ctx.get(INSPECTION).uuid == folder and ctx.get(INSPECTION).version == version
+    assert child.record.area == tab.record.area == "stage"
+    catalog_ctx = rt.ui_ctx()
+
+    def handle_button(identity):
+        return next((button for button in child.widget.findChildren(QPushButton)
+                     if button.accessibleName() == f"Use handle {identity}"), None)
+
+    pump(app, lambda: handle_button(missing_handle) is not None, message="handle links rendered")
+    handle_button(missing_handle).click()
+    pump(app, lambda: catalog_ctx.get(HANDLE_LINK_ERROR)[0] == child.record.id, message="missing handle reported")
+    assert catalog_ctx.get(TARGET).handle == "main"
+    try:
+        handle_button(handle_id).click()
+        pump(app, lambda: catalog_ctx.get(SCHEMA).handle_id == handle_id, message="linked handle selected")
+    finally:
+        catalog_ctx.get(CATALOG_CMD).select_handle("main")
+    pump(app, lambda: catalog_ctx.get(SCHEMA).handle_id == root_id, message="schema back on main")
+    desktop.close_tab(child.record.id)
+    desktop.move_tab(tab.record.id, "detail")
+    desktop.set_tab_params(tab.record.id, {"keep": False})
+
+
 def test_query_reports_errors_then_runs_once_and_live(bench):
     from gyldan_admin.data.grips import QUERY_ERROR
     from gyldan_admin.plugin_api import ToolLink
@@ -528,10 +613,14 @@ def test_tabs_move_between_areas(bench):
 
 
 def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
     import gyldan_shared as shared
 
     from gyldan_admin import runtime as rt
     from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA
+    from gyldan_admin.data.worker import resolve_handle
     from gyldan_admin.plugin_api import ToolLink
     from gyldan_admin.runtime import UiCtx
 
@@ -545,8 +634,19 @@ def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
     main, branch, nested, _overlay = handles
     assert main.key == "main" and main.children == 2 and not main.parents
     assert branch.parents == (main.id,) and branch.change == 1 and nested.parents == (branch.id,)
+    assert branch.path == (branch.id,) and nested.path == (branch.id, nested.id)
+
+    with shared.Catalog(catalog).open(name="library", read_only=True) as database:
+        root = Mock(wraps=database.get_handle("main"))
+        root.iterator.side_effect = AssertionError("opening a known handle must not enumerate the tree")
+        lookup_only = SimpleNamespace(get_handle=lambda _name: root)
+        assert resolve_handle(lookup_only, branch.id).get_id() == branch.id
+        assert resolve_handle(lookup_only, nested.id, nested.path).get_id() == nested.id
+        assert resolve_handle(database, nested.id).get_id() == nested.id  # restored without the route
 
     cmd = rt.ui_ctx().get(CATALOG_CMD)
+    cmd.select_handle(nested.key, nested.path)
+    pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == nested.id, message="schema on the nested branch")
     cmd.select_handle(branch.key)
     try:
         pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == branch.id, message="schema on the branch")

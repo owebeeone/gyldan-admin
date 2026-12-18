@@ -31,6 +31,7 @@ from contextlib import aclosing
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from grip_core import AsyncStreamMultiTap, AsyncTap, BaseTap
 from gyldan_core import graph
@@ -38,7 +39,7 @@ from gyldan_core import graph
 from .. import graph as rt
 from . import worker as gw
 from .grips import (
-    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, INSPECTION,
+    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, HANDLE_LINK_ERROR, INSPECTION,
     INSPECTION_CMD, QUERY, QUERY_ERROR, ROWS, ROWS_CMD, SCHEMA, TARGET,
 )
 from .model import (
@@ -82,10 +83,12 @@ class CatalogTap(StateTap):
     """The operator's choices: which directory to list and which target to read."""
 
     def __init__(self, sessions: gw.Sessions) -> None:
-        super().__init__({CATALOG_REQUEST: CatalogRequest(), CATALOG_CMD: self, TARGET: None})
+        super().__init__({CATALOG_REQUEST: CatalogRequest(), CATALOG_CMD: self, TARGET: None,
+                          HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
         self._sessions = sessions
         self._listing = CatalogView()
         self._wanted = ("", "main")
+        self._handle_request = 0
 
     def open(self, path: str, database_id: str = "", handle: str = "main") -> None:
         """List ``path``. Select ``database_id`` if given, else a lone database."""
@@ -107,10 +110,41 @@ class CatalogTap(StateTap):
                 self._set_target(Target(self._listing.path, database.database_id, database.name, handle))
                 return
 
-    def select_handle(self, handle: str) -> None:
+    def select_handle(self, handle: str, path: tuple[str, ...] = ()) -> None:
         target = self.value(TARGET)
         if target is not None and target.handle != handle:
-            self._set_target(replace(target, handle=handle))
+            self._set_target(replace(target, handle=handle, handle_path=path))
+
+    def follow_handle(self, handle_id: str, tab_id: str | int, record_id: str) -> None:
+        """Check a handle link against the current database before changing target."""
+        source = self.value(TARGET)
+        if source is None:
+            return
+        self._handle_request += 1
+        request = self._handle_request
+        self.put({HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
+        try:
+            identity = str(UUID(handle_id))
+        except ValueError:
+            self.put({HANDLE_LINK_ERROR: (tab_id, record_id, "Invalid handle ID.")})
+            return
+        destination = replace(source, handle=identity, handle_path=())
+
+        def resolve_key() -> str:
+            selected = self._sessions.reader(destination)
+            return identity if selected.get_parent_ids() else "main"
+
+        async def resolve() -> None:
+            try:
+                key = await asyncio.to_thread(resolve_key)
+            except Exception as error:
+                if request == self._handle_request and self.value(TARGET) is source:
+                    self.put({HANDLE_LINK_ERROR: (tab_id, record_id, gw.explain(error))})
+            else:
+                if request == self._handle_request and self.value(TARGET) is source:
+                    self.select_handle(key)
+
+        asyncio.run_coroutine_threadsafe(resolve(), rt.grok.get_async_loop())
 
     def listed(self, request: CatalogRequest, view: CatalogView) -> None:
         """The inventory for ``request`` arrived: keep or choose the target."""
@@ -129,7 +163,7 @@ class CatalogTap(StateTap):
         previous = self.value(TARGET)
         if target == previous:
             return
-        self.put({TARGET: target})
+        self.put({TARGET: target, HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
         if previous is not None and (
                 target is None or (previous.path, previous.database_id) != (target.path, target.database_id)):
             asyncio.run_coroutine_threadsafe(asyncio.to_thread(self._sessions.release, previous),

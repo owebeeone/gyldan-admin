@@ -65,7 +65,7 @@ def handles_view(env) -> None:
                                 _row_text(handle), objectName="item", checkable=True,
                                 checked=current == handle.key, sizePolicy=GROW_H,
                                 toolTip=f"{handle.id}\nClick to make this the handle every tool reads",
-                                on_clicked=partial(call, cmd, "select_handle", handle.key),
+                                on_clicked=partial(call, cmd, "select_handle", handle.key, handle.path),
                             )
                     if current == handle.key:
                         handle_card(handle)

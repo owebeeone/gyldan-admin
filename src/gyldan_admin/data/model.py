@@ -46,6 +46,7 @@ class Target:
     database_id: str
     name: str
     handle: str = "main"
+    handle_path: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property
     def title(self) -> str:
@@ -96,6 +97,7 @@ class HandleInfo:
     children: int = 0
     version: str = ""
     change: int = 0  # the handle's own committed change number
+    path: tuple[str, ...] = ()  # IDs along one route from main, excluding main
 
     @property
     def facts(self) -> tuple[tuple[str, str], ...]:
@@ -145,7 +147,7 @@ class Cell:
     """One displayed value. ``kind`` keeps null, absent and references apart."""
 
     text: str
-    kind: str  # string | number | bigint | boolean | bytes | null | absent | ref | empty-ref | unknown
+    kind: str  # string | handle | number | bigint | boolean | bytes | null | absent | ref | empty-ref | unknown
     ref: str = ""
     sort: Any = None
 
@@ -190,6 +192,8 @@ class RowSet:
 class Entry:
     key: str
     cell: Cell
+    ref_label: str = ""
+    resolved: bool = True
 
 
 @dataclass(frozen=True)
@@ -218,6 +222,7 @@ class Inspection:
     fields: tuple[Field, ...] = ()
     trail: tuple[tuple[str, str], ...] = ()  # (uuid, label) hops that led here
     pinned: bool = True
+    raw_version: Any = None
 
 
 @dataclass(frozen=True)
@@ -250,7 +255,7 @@ def version_text(version: Any) -> str:
     return " / ".join(f"{short(layer.handle_uuid)}#{layer.change_number}" for layer in layers)
 
 
-def cell_of(value: PropertyValue | None) -> Cell:
+def cell_of(value: PropertyValue | None, declared_type: str = "") -> Cell:
     if value is None:
         return ABSENT
     kind = value.property_type
@@ -272,5 +277,7 @@ def cell_of(value: PropertyValue | None) -> Cell:
     if kind is PropertyType.BIGINT:
         return Cell(str(raw), "bigint", sort=raw)
     if kind is PropertyType.STRING:
+        if declared_type == "handle":
+            return Cell(str(raw), "handle", ref=str(raw), sort=str(raw).casefold())
         return Cell(str(raw), "string", sort=str(raw).casefold())
     return Cell(repr(raw), "unknown", sort=repr(raw))
