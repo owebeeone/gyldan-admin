@@ -1,4 +1,4 @@
-"""What the console view wires natively from ``on_mount``.
+"""What the console and catalog views wire natively from ``on_mount``.
 
 Up and Down history keys need key events, which PyRolyze does not declare yet,
 and following the output needs the scroll bar the text edit owns.
@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+from PySide6.QtWidgets import QBoxLayout, QLineEdit, QPlainTextEdit, QScrollArea, QWidget
 
 from ..data.grips import CONSOLE_CMD
 
@@ -53,3 +53,41 @@ def follow_output(output: QPlainTextEdit) -> None:
 
     output.textChanged.connect(lambda: QTimer.singleShot(0, output, to_end))
     to_end()
+
+
+class _CatalogActions(QObject):
+    """Keep the actions inside the viewport even when a long database name overflows."""
+
+    def __init__(self, row: QWidget) -> None:
+        super().__init__(row)
+        self.row = row
+        self.viewport: QWidget | None = None
+        row.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() not in (QEvent.Show, QEvent.Resize, QEvent.LayoutRequest):
+            return False
+        if self.viewport is None:
+            area = self.row.parentWidget()
+            while area and not isinstance(area, QScrollArea):
+                area = area.parentWidget()
+            if area is None:
+                return False
+            self.viewport = area.viewport()
+            self.viewport.installEventFilter(self)
+        layout = self.row.layout()
+        if not layout or not layout.count():
+            return False
+        available = self.viewport.width() - self.row.parentWidget().layout().contentsMargins().left()
+        needed = sum(layout.itemAt(i).sizeHint().width() for i in range(layout.count()))
+        needed += layout.spacing() * (layout.count() - 1)
+        direction = QBoxLayout.LeftToRight if needed <= min(self.row.width(), available) else QBoxLayout.TopToBottom
+        if layout.direction() != direction:
+            layout.setDirection(direction)
+        if layout.alignment() != Qt.AlignLeft:
+            layout.setAlignment(Qt.AlignLeft)
+        return False
+
+
+def install_catalog_actions(row: QWidget) -> None:
+    _CatalogActions(row)

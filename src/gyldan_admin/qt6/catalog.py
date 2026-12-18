@@ -7,15 +7,19 @@ from functools import partial
 
 from grip_pyrolyze import use_grip
 from pyrolyze.api import keyed, pyrolyze, use_state
+from pyrolyze.motion import Motion
 from PySide6.QtCore import QMargins
+from PySide6.QtWidgets import QSizePolicy
 from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CATALOG, CATALOG_CMD, SCHEMA, TARGET
+from gyldan_admin.qt6.native import install_catalog_actions
 from gyldan_admin.view_contract import DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, ToolLink
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, launch, plural
 
 NO_MARGIN = QMargins(0, 0, 0, 0)
+ACTION_ROW = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
 NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
 
 
@@ -68,18 +72,17 @@ def catalog_view(env) -> None:
     builtin_concepts = tuple(concept for concept in schema.concepts if concept.builtin)
     with Qt.CQScrollArea(widgetResizable=True, objectName="surface", horizontalScrollBarPolicy=NO_BAR):
         with Qt.CQWidget(objectName="surface"):
-            with Qt.CQVBoxLayout(contentsMargins=QMargins(12, 10, 12, 12), spacing=6):
+            with Qt.CQVBoxLayout(motion=Motion.OFF, contentsMargins=QMargins(12, 10, 12, 12), spacing=6):
                 Qt.CQLabel("CATALOG", objectName="section")
                 Qt.CQLineEdit(text=draft, placeholderText="Catalog directory", objectName="mono",
                               on_textChanged=partial(_typed, env.drafts, set_edit, catalog.path),
                               toolTip="A directory holding Gyldan databases")
-                with Qt.CQWidget():
-                    with Qt.CQHBoxLayout(contentsMargins=NO_MARGIN, spacing=6):
+                with Qt.CQWidget(objectName="catalogActions", sizePolicy=ACTION_ROW, on_mount=install_catalog_actions):
+                    with Qt.CQHBoxLayout(motion=Motion.OFF, contentsMargins=NO_MARGIN, spacing=6):
                         Qt.CQPushButton("Open", objectName="primary", on_clicked=partial(call, cmd, "open", draft))
                         Qt.CQPushButton("Browse…", on_clicked=partial(_pick, pick, cmd))
                         Qt.CQPushButton("Refresh", objectName="ghost", on_clicked=partial(call, cmd, "refresh"),
                                         toolTip="List the directory again")
-                        Qt.CQLabel("", sizePolicy=GROW_H)
                 if catalog.state == "loading":
                     Qt.CQLabel("Reading the catalog…", objectName="muted")
                 if catalog.message != "":

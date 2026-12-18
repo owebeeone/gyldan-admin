@@ -44,6 +44,20 @@ def test_gryth_desktop(tmp_path):
         assert all("version" not in row["params"] for row in data["tabs"])
 
 
+@pytest.mark.skipif(find_spec("gryth_pyrolyze") is None, reason="install the gryth extra")
+def test_catalog_actions_fit_after_resize_and_font_change(tmp_path):
+    from gyldan_admin.data.sample import create_sample
+
+    create_sample(tmp_path / "catalog")
+    result = subprocess.run(
+        [sys.executable, __file__, "--no-state", str(tmp_path / "catalog")],
+        capture_output=True, text=True, timeout=20,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+    )
+    assert result.returncode == 128 + signal.SIGINT, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+
+
 def run():
     import threading
     import time
@@ -117,6 +131,33 @@ def run():
                     and main.findChild(QTabWidget, "main").mapTo(main, QPoint(0, main.findChild(QTabWidget, "main").height())).y() <= bar.mapTo(main, QPoint()).y())
 
         wait(status_visible)
+        if "--no-state" in sys.argv:
+            from PySide6.QtWidgets import QScrollArea
+
+            actions = [wait(lambda text=text: button(text)) for text in ("Open", "Browse…", "Refresh")]
+            area = actions[0].parentWidget()
+            while not isinstance(area, QScrollArea):
+                area = area.parentWidget()
+            minimum, maximum = area.minimumWidth(), area.maximumWidth()
+
+            def readable(stacked):
+                return (all(b.size().expandedTo(b.sizeHint()) == b.size()
+                            and b.visibleRegion().boundingRect() == b.rect() for b in actions)
+                        and len({b.y() for b in actions}) == (3 if stacked else 1))
+
+            try:
+                area.setFixedWidth(174)
+                wait(lambda: readable(True))
+                desk.update_appearance(font_scale=13.0)
+                wait(lambda: readable(True) and actions[0].font().pixelSize() > 13)
+                desk.update_appearance(font_scale=10.0)
+            finally:
+                area.setMinimumWidth(minimum)
+                area.setMaximumWidth(maximum)
+            area.setFixedWidth(320)
+            wait(lambda: readable(False))
+            assert not desk.errors
+            return
         if restoring:
             wait(lambda: (main.width(), main.height()) == (750, 690))
             assert tabs("inspector")[0].params["keep"]
