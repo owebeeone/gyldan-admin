@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import traceback
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from contextlib import aclosing
 from typing import Any
@@ -45,9 +46,12 @@ def resolve_handle(session, handle: str, path: tuple[str, ...] = ()):
         pass  # A restored nested selection may have no path, or its old path may be stale.
     except NotAcceptable as error:
         raise LookupError(f"handle {short(handle)} is not in this database") from error
-    for item in main.iterator():
-        if item.get_id() == handle:
-            return item
+    for item in read_handles(session):
+        if item.id == handle and item.path != route:
+            selected = main
+            for child in item.path:
+                selected = selected.child_by_id(child)
+            return selected
     raise LookupError(f"handle {short(handle)} is not in this database")
 
 
@@ -84,19 +88,21 @@ class Sessions:
         self._sessions: dict[tuple[str, str], Any] = {}
         self._lock = threading.Lock()
 
-    def reader(self, target: Target):
-        """The live read-only handle shared by one-shot reads on ``target``."""
+    def _session(self, target: Target):
         key = (target.path, target.database_id)
         with self._lock:
             session = self._sessions.get(key)
             if session is None or session.is_closed():
                 session = shared.Catalog(target.path).open(database_id=target.database_id, read_only=True)
                 self._sessions[key] = session
-        return resolve_handle(session, target.handle, target.handle_path)
+        return session
 
-    def root(self, target: Target):
-        """The live read-only ``main`` handle of the target's database."""
-        return self.reader(replace(target, handle="main", handle_path=()))
+    def reader(self, target: Target):
+        """The live read-only handle shared by one-shot reads on ``target``."""
+        return resolve_handle(self._session(target), target.handle, target.handle_path)
+
+    def handles(self, target: Target) -> tuple[HandleInfo, ...]:
+        return read_handles(self._session(target))
 
     def release(self, target: Target | None) -> None:
         """Close the shared session of ``target``'s database. Blocking."""
@@ -198,26 +204,48 @@ def read_schema(view) -> tuple[ConceptInfo, ...]:
     return tuple(concepts)
 
 
-def read_handles(root) -> tuple[HandleInfo, ...]:
-    """Every handle reachable from ``root``, parents before children, at its committed version."""
-    found = [(handle.get_id(), tuple(handle.get_parent_ids()), handle.snapshot(committed=True).get_version())
-             for handle in root.iterator()]
-    root_id = root.get_id()
-    depth: dict[str, int] = {}
-    paths: dict[str, tuple[str, ...]] = {root_id: ()}
-    handles = []
-    for identity, parents, version in found:
-        depth[identity] = 1 + max((depth.get(parent, 0) for parent in parents), default=-1)
-        if identity != root_id:
-            route = min((paths[parent] for parent in parents if parent in paths), key=len, default=())
-            paths[identity] = (*route, identity)
-        handles.append(HandleInfo(
-            id=identity, label="main" if identity == root_id else short(identity),
-            key="main" if identity == root_id else identity, depth=depth[identity], parents=parents,
-            children=sum(1 for _id, others, _version in found if identity in others),
-            version=version_text(version), change=version.layers[0].change_number, path=paths[identity],
-        ))
-    return tuple(handles)
+def read_handles(session) -> tuple[HandleInfo, ...]:
+    """Keep ownership paths distinct from other parent links in the graph."""
+    if not hasattr(session, "handle_relationships"):
+        raise RuntimeError("Update Gyldan to enable lightweight handle discovery.")
+    relationships = session.handle_relationships()
+    parents_of = dict(relationships)
+    children = defaultdict(list)
+    counts = Counter()
+    for identity, parents in relationships:
+        if parents:
+            children[parents[0]].append(identity)
+            counts.update(parents)
+
+    root = relationships[0][0]
+    handles: dict[str, HandleInfo] = {}
+    # Prefer depth-first display order. Visit any other parents first so a
+    # multi-parent node's depth includes every link, even across branches.
+    stack = [root]
+    visiting: set[str] = set()
+    while stack:
+        identity = stack.pop()
+        if identity in handles:
+            continue
+        parents = parents_of[identity]
+        missing = [p for p in parents if p not in handles]
+        if missing:
+            if identity in visiting:
+                raise ValueError("Cycle in handle relationships")
+            visiting.add(identity)
+            stack.append(identity)
+            stack.extend(reversed(missing))
+            continue
+        visiting.discard(identity)
+        path = (*handles[parents[0]].path, identity) if parents else ()
+        handles[identity] = HandleInfo(
+            id=identity, label="main" if identity == root else short(identity),
+            key="main" if identity == root else identity,
+            depth=1 + max((handles[p].depth for p in parents), default=-1),
+            parents=parents, children=counts[identity], path=path,
+        )
+        stack.extend(reversed(children[identity]))
+    return tuple(handles.values())
 
 
 def row_of(uuid: str, record, concept_names: dict[str, str], stamp: int = 0) -> Row:

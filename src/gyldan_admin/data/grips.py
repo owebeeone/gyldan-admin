@@ -3,7 +3,7 @@
 Scope notes: CATALOG, TARGET and SCHEMA are workspace-wide and provided at the
 root. ROWS, QUERY, INSPECTION and CONSOLE are per tab: each tab's context holds
 its own tap, so two tabs never share rows or a pinned view. HANDLES is per tab
-too: the handle list is only polled while a Handles tab is open.
+too: the hierarchy loads on open and catalog refresh.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ HANDLE_LINK_ERROR = define_grip("Gyldan.HandleLink.Error", (None, "", ""))  # ta
 TARGET = define_grip("Gyldan.Target", value_type=object)  # model.Target | None
 SCHEMA = define_grip("Gyldan.Schema", SchemaView())
 
+HANDLE_REQUEST = define_grip("Gyldan.Handles.Request", (None, 0))  # database target, refresh serial
 HANDLES = define_grip("Gyldan.Handles", HandlesView())
 
 ROWS = define_grip("Gyldan.Rows", RowSet())

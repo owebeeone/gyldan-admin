@@ -633,7 +633,7 @@ def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
     assert [handle.depth for handle in handles] == [0, 1, 2, 1]
     main, branch, nested, _overlay = handles
     assert main.key == "main" and main.children == 2 and not main.parents
-    assert branch.parents == (main.id,) and branch.change == 1 and nested.parents == (branch.id,)
+    assert branch.parents == (main.id,) and nested.parents == (branch.id,)
     assert branch.path == (branch.id,) and nested.path == (branch.id, nested.id)
 
     with shared.Catalog(catalog).open(name="library", read_only=True) as database:
@@ -666,8 +666,12 @@ def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
         finally:
             session.close()
         pump(app, lambda: notes() == {"branch commit"}, message="polled branch rows")
-        pump(app, lambda: view().handles[1].change == 2, message="branch version in the handle list")
-        assert view().handles[0].version == main.version  # main did not move
+        pump(app, lambda: rt.ui_ctx().get(SCHEMA).change == 2, message="active branch version")
+        assert view().handles is handles  # changing selection and data did not reread the hierarchy
+        cmd.refresh()
+        pump(app, lambda: view().state == "live" and view().handles is not handles,
+             message="explicit handle refresh")
+        assert view().handles == handles
         desktop.close_tab(table.record.id)
     finally:
         cmd.select_handle("main")

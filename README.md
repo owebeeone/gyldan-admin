@@ -86,7 +86,7 @@ fresh committed view.
 | Tool | Area | What it shows |
 | --- | --- | --- |
 | Catalog | explorer | Catalog directory, databases with discovery problems, and the concepts and property definitions of the selected handle, watched live. |
-| Handles | explorer | The handle tree of the database: parents, children and each handle's committed version, re-read every second. Click a handle to make it the one every tool reads. |
+| Handles | explorer | Shows parent and child links. Select a handle to see its committed version and use it across tools. Choose **Refresh handles** in the tree to pick up structural changes. |
 | Instances | stage | Every instance of a concept as a live query. Rows update in place by UUID; the header shows the committed version of the applied rows. |
 | Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. A filter clause can test a property reached through single references, such as `copy.book.title = Dune`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
 | Inspector | detail | One object with typed values and navigable references, including references in keyed entries. **Keep** opens followed objects in a separate tab in the same pane. Object links use the pinned version. A typed handle link switches the workspace to that handle after checking that it exists in the current database. |
@@ -166,16 +166,17 @@ gyldan_admin/
   asyncio loop on GRIP's own thread, so tap coroutines publish off the Qt
   thread and the change reaches the views through the flush poster of each
   PyRolyze root. Blocking Gyldan calls go through `asyncio.to_thread`.
-  - `AsyncStreamMultiTap` carries everything that keeps delivering: `RowsTap`,
-    `SchemaTap` and `HandlesTap`. Each is an async generator of values keyed by
+  - `AsyncStreamMultiTap` streams updates for `RowsTap` and
+    `SchemaTap`. Each is an async generator of values keyed by
     a request key. `RowsTap` awaits `graph.watch_selection` with its own
     read-only session and change handle, applies each delta to its rows by
     UUID, and yields an immutable `RowSet`. A delta whose base is not the
     applied version starts again from a fresh snapshot. A new key (another
     target, a new run) or the last consumer leaving cancels the stream, which
     closes its session.
-  - `AsyncTap` carries one answer per request: `CatalogListTap` (the
-    inventory) and `InspectionTap` (an object through one fixed view). A result
+  - `AsyncTap` carries one answer per request for `CatalogListTap` (the
+    inventory), `HandlesTap` (the hierarchy) and `InspectionTap` (an object
+    through one fixed view). A result
     overtaken by a newer request is dropped.
   - Small state taps hold what the operator chose (the target, a query draft,
     the console transcript) and carry the command objects that views call.
@@ -242,13 +243,12 @@ Workbench has since been tested with `pyrolyze 0.1.3`, `pyrolyze-qt6 0.1.2`,
 
 ## Dependencies on Gyldan
 
-`gyldan 0.0.0a13` resolved only `main` through `get_handle` and
-`Catalog.open_changes`. A child handle is found by walking the handle iterator
-from `main`, and its tables are refreshed by polling its committed version once
-a second and re-evaluating the selection when it advances. The release also
-refuses more than one parent per handle and does not report a handle's mode
-(copy-on-write or overlay), so the Handles tool shows neither.
+The Handles view needs a Gyldan Shared Python build with
+`database.handle_relationships()`. The current package pin
+(`gyldan==0.0.0a15`) predates that API. Use a matching development build of
+the Python package and its native extension until the next release.
 
-`gyldan-admin` uses the public Python APIs of the released `gyldan` package
-(`gyldan_shared`, `gyldan_core`) and nothing else from the Gyldan source tree.
-This build pins `gyldan==0.0.0a15`.
+Admin reads the hierarchy when opening a database in Handles or refreshing
+the catalog or tree. Selecting a handle follows its ownership path with
+`child_by_id()`. Only the active handle shows its version, supplied by the
+schema stream. Child tables still poll the selected handle for changes.

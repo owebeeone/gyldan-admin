@@ -11,7 +11,7 @@ from PySide6.QtCore import QMargins
 from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
-from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, TARGET
+from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA, TARGET
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, plural
 
 NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -22,15 +22,19 @@ INDENT = 18
 def _row_text(handle) -> str:
     kind = "root" if not handle.parents else (
         "child of " + ", ".join(parent[:8] for parent in handle.parents))
-    return f"{handle.label}   ·   {kind}\n{handle.version}"
+    return f"{handle.label}   ·   {kind}"
 
 
 @pyrolyze
-def handle_card(handle) -> None:
+def handle_card(handle, ctx) -> None:
+    schema = use_grip(SCHEMA, ctx)
+    facts = handle.facts
+    if schema.state == "live" and schema.handle_id == handle.id:
+        facts = (*facts, ("committed", schema.version), ("own changes", str(schema.change)))
     with Qt.CQWidget(objectName="card"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 8, 10, 8), spacing=3):
             Qt.CQLabel("TARGET HANDLE", objectName="section")
-            for fact in keyed(handle.facts, key=lambda fact: fact[0]):
+            for fact in keyed(facts, key=lambda fact: fact[0]):
                 with Qt.CQWidget():
                     with Qt.CQHBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=8):
                         Qt.CQLabel(fact[0], objectName="key")
@@ -68,11 +72,7 @@ def handles_view(env) -> None:
                                 on_clicked=partial(call, cmd, "select_handle", handle.key, handle.path),
                             )
                     if current == handle.key:
-                        handle_card(handle)
+                        handle_card(handle, ctx)
                 if handles.state == "live":
-                    Qt.CQLabel(
-                        "Committed versions are re-read every second. A child handle's tables refresh by "
-                        "polling: this Gyldan release opens change handles on main only.",
-                        objectName="faint", wordWrap=True,
-                    )
+                    Qt.CQPushButton("Refresh handles", on_clicked=partial(call, cmd, "refresh_handles"))
                 Qt.CQLabel("", sizePolicy=GROW_V)

@@ -4,10 +4,10 @@ Live data comes through GRIP's async taps, running on GRIP's engine loop
 (``graph.grok.get_async_loop()``), an asyncio loop on GRIP's own thread:
 
 - ``AsyncStreamMultiTap`` for anything that keeps delivering: the schema, a
-  selection's rows and the handle list. The tap starts a stream for a request
+  selection's rows. The tap starts a stream for a request
   key, shares it between consumers, and cancels it when the key changes or the
   last consumer goes. Cancelling closes the stream's session and change handle.
-- ``AsyncTap`` for one answer per request: the catalog inventory and an
+- ``AsyncTap`` for one answer per request: the catalog inventory, handles and an
   inspection. The tap drops a result that a newer request has overtaken.
 
 Blocking Gyldan calls run in ``asyncio.to_thread``. The small ``StateTap``s
@@ -39,7 +39,7 @@ from gyldan_core import graph
 from .. import graph as rt
 from . import worker as gw
 from .grips import (
-    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, HANDLE_LINK_ERROR, INSPECTION,
+    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, HANDLE_LINK_ERROR, HANDLE_REQUEST, INSPECTION,
     INSPECTION_CMD, QUERY, QUERY_ERROR, ROWS, ROWS_CMD, SCHEMA, TARGET,
 )
 from .model import (
@@ -84,7 +84,7 @@ class CatalogTap(StateTap):
 
     def __init__(self, sessions: gw.Sessions) -> None:
         super().__init__({CATALOG_REQUEST: CatalogRequest(), CATALOG_CMD: self, TARGET: None,
-                          HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
+                          HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default, HANDLE_REQUEST: HANDLE_REQUEST.default})
         self._sessions = sessions
         self._listing = CatalogView()
         self._wanted = ("", "main")
@@ -157,15 +157,26 @@ class CatalogTap(StateTap):
         chosen = next((item for item in view.databases if item.database_id == wanted), None)
         if chosen is None and len(view.databases) == 1:
             chosen, handle = view.databases[0], "main"
-        self._set_target(Target(view.path, chosen.database_id, chosen.name, handle) if chosen else None)
+        self._set_target(Target(view.path, chosen.database_id, chosen.name, handle) if chosen else None,
+                         refresh=True)
 
-    def _set_target(self, target: Target | None) -> None:
+    def refresh_handles(self) -> None:
+        self._set_target(self.value(TARGET), refresh=True)
+
+    def _set_target(self, target: Target | None, *, refresh: bool = False) -> None:
         previous = self.value(TARGET)
-        if target == previous:
-            return
-        self.put({TARGET: target, HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
-        if previous is not None and (
-                target is None or (previous.path, previous.database_id) != (target.path, target.database_id)):
+        changed = (previous is None) != (target is None) or (
+            previous is not None and target is not None and
+            (previous.path, previous.database_id) != (target.path, target.database_id)
+        )
+        updates = {}
+        if target != previous:
+            updates.update({TARGET: target, HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
+        if changed or refresh:
+            updates[HANDLE_REQUEST] = (target, self.value(HANDLE_REQUEST)[1] + 1)
+        if updates:
+            self.put(updates)
+        if changed and previous is not None:
             asyncio.run_coroutine_threadsafe(asyncio.to_thread(self._sessions.release, previous),
                                              rt.grok.get_async_loop())
 
@@ -256,39 +267,28 @@ class SchemaTap(_StreamTap):
         return SchemaView(
             state="live", version=version_text(delta.to_version),
             concepts=gw.read_schema(reader.at(delta.to_version)), handle_id=reader.get_id(),
+            change=delta.to_version.layers[0].change_number,
         )
 
 
-class HandlesTap(_StreamTap):
-    """The handles of the target's database, re-read while a Handles tab is open.
-
-    A commit on a child handle does not wake a change handle on ``main``, so
-    the stream polls the committed versions instead of watching.
-    """
+class HandlesTap(AsyncTap):
+    """Read relationships on open and explicit refresh, independent of selection."""
 
     def __init__(self, sessions: gw.Sessions) -> None:
-        super().__init__(HANDLES)
+        super().__init__(provides=(HANDLES,), home_param_grips=(HANDLE_REQUEST,),
+                         fetcher=self._fetch, cleanup_delay_ms=0)
         self._sessions = sessions
 
-    def _request_key(self, params: Any) -> str | None:
-        target = params.home_params[TARGET]  # choosing another handle keeps the stream
-        return None if target is None else f"{target.path}|{target.database_id}"
-
-    async def _values(self, target: Target):
-        yield HandlesView(state="opening")
-        last = None
+    async def _fetch(self, params: Any) -> dict:
+        target, _serial = params.home_params[HANDLE_REQUEST]
+        if target is None:
+            return {HANDLES: HandlesView()}
+        self.publish({HANDLES: HandlesView(state="opening")})
         try:
-            while True:
-                handles = await asyncio.to_thread(self._read, target)
-                if handles != last:
-                    last = handles
-                    yield HandlesView(state="live", handles=handles)
-                await asyncio.sleep(gw.POLL_SECONDS)
+            handles = await asyncio.to_thread(self._sessions.handles, target)
         except Exception as error:
-            yield HandlesView(state="error", message=gw.explain(error))
-
-    def _read(self, target: Target):
-        return gw.read_handles(self._sessions.root(target))
+            return {HANDLES: HandlesView(state="error", message=gw.explain(error))}
+        return {HANDLES: HandlesView(state="live", handles=handles)}
 
 
 def _columns(rows: Mapping[str, Row]) -> tuple[str, ...]:

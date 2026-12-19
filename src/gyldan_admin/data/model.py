@@ -95,8 +95,6 @@ class HandleInfo:
     depth: int = 0
     parents: tuple[str, ...] = ()
     children: int = 0
-    version: str = ""
-    change: int = 0  # the handle's own committed change number
     path: tuple[str, ...] = ()  # IDs along one route from main, excluding main
 
     @property
@@ -105,8 +103,6 @@ class HandleInfo:
             ("uuid", self.id),
             ("parents", ", ".join(self.parents) if self.parents else "none · root handle"),
             ("children", str(self.children)),
-            ("committed", self.version),
-            ("own changes", str(self.change)),
         )
 
 
@@ -128,6 +124,7 @@ class SchemaView:
     version: str = ""
     concepts: tuple[ConceptInfo, ...] = ()
     handle_id: str = ""
+    change: int = 0
 
     def concept(self, name: str) -> ConceptInfo | None:
         for concept in self.concepts:

@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt as Core
 from PySide6.QtWidgets import QApplication, QSizePolicy
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
-from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, TARGET
+from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA, TARGET
 from gyldan_admin.widgets.fmt import call
 
 ROW = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -63,7 +63,8 @@ def identity_row(identity):
 
 
 @pyrolyze
-def details(handle):
+def details(handle, ctx):
+    schema = use_grip(SCHEMA, ctx)
     with Qt.CQWidget(objectName="handleDetails"):
         with Qt.CQVBoxLayout(motion=Motion.OFF, contentsMargins=QMargins(12, 12, 12, 14), spacing=3):
             Qt.CQLabel("ACTIVE HANDLE", objectName="handleCaption")
@@ -75,10 +76,11 @@ def details(handle):
                 Qt.CQLabel("None (root)", objectName="handleValue")
             for parent in keyed(handle.parents, key=lambda identity: identity):
                 identity_row(parent)
-            Qt.CQLabel("Committed version", objectName="handleKey")
-            Qt.CQLabel(handle.version, objectName="handleValue", wordWrap=True, minimumWidth=0,
-                       sizePolicy=VALUE, textInteractionFlags=Core.TextSelectableByMouse)
-            Qt.CQLabel("Own changes   " + str(handle.change), objectName="handleKey")
+            if schema.state == "live" and schema.handle_id == handle.id:
+                Qt.CQLabel("Committed version", objectName="handleKey")
+                Qt.CQLabel(schema.version, objectName="handleValue", wordWrap=True, minimumWidth=0,
+                           sizePolicy=VALUE, textInteractionFlags=Core.TextSelectableByMouse)
+                Qt.CQLabel("Own changes   " + str(schema.change), objectName="handleKey")
             Qt.CQLabel("Children   " + str(handle.children), objectName="handleKey")
 
 
@@ -142,12 +144,11 @@ def handles_view(env):
                             objectName="item", checkable=True, autoExclusive=True, checked=active,
                             cursor=Core.PointingHandCursor, sizePolicy=ROW, minimumHeight=36,
                             accessibleName=handle.label, accessibleDescription="Use this handle for all tools",
-                            toolTip=handle.id + "\n" + handle.version,
+                            toolTip=handle.id,
                             on_clicked=partial(call, cmd, "select_handle", handle.key, handle.path),
                         )
                 Qt.CQWidget(objectName="treeSpacer", minimumHeight=6, maximumHeight=6)
                 if selected is not None:
-                    details(selected)
+                    details(selected, env.ctx)
                 if handles.state == "live":
-                    Qt.CQLabel("Versions refresh every second.", objectName="handleHint", wordWrap=True,
-                               toolTip="Child tables refresh by polling. Only main supports change handles.")
+                    Qt.CQPushButton("Refresh handles", on_clicked=partial(call, cmd, "refresh_handles"))
