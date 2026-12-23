@@ -19,7 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 gryth = [
     "pyrolyze-graph[qt6]==0.1.0",
-    "pyrolyze-gryth[qt6]==0.1.0",
+    "pyrolyze-gryth[qt6]==0.1.3",
 ]
 
 [project.scripts]

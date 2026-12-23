@@ -16,4 +16,4 @@ manifest = "pyproject.toml"
 checks = [
     ["uv", "run", "--no-project", "--python", "3.14", "python", "scripts/check_release.py"],
 ]
-github_notes = "gyldan-admin {tag}"
+github_notes = "Gyldan Admin {tag} adds sortable live results, improved handle navigation, streamed journal replay and on-demand relationship loading. Workbench panels use the active Gryth tab through GRIP."

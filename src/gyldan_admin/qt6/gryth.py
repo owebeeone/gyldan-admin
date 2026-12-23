@@ -4,6 +4,7 @@
 from importlib.metadata import version
 
 from grip_pyrolyze import use_grip
+from gryth_pyrolyze import TAB
 from pyrolyze.api import ComponentRef, pyrolyze, use_effect, use_memo, use_state
 from pyrolyze_qt6.extensions.desktop import WallpaperLayer
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
@@ -24,11 +25,11 @@ from gyldan_admin.widgets.fmt import GROW_H, GROW_V, schema_chip
 
 
 @pyrolyze
-def welcome_view(tab):
-    env = use_memo(lambda: environment(tab), deps=(tab,))
-    catalog = use_grip(CATALOG, env.ctx)
-    target = use_grip(TARGET, env.ctx)
-    appearance = use_grip(tab.keys.APPEARANCE, env.ctx)
+def welcome_view():
+    tab = use_grip(TAB)
+    catalog = use_grip(CATALOG)
+    target = use_grip(TARGET)
+    appearance = use_grip(tab.keys.APPEARANCE)
     backdrop = tab.desk.host.backdrop
     with Qt.CQWidget(
         objectName="gyldan-welcome", styleSheet=panel_sheet(appearance),
@@ -65,10 +66,11 @@ def environment(tab):
 
 
 @pyrolyze
-def panel(tab):
+def panel():
+    tab = use_grip(TAB)
     env = use_memo(lambda: environment(tab), deps=(tab,))
     body: ComponentRef[[object]] = PANELS[env.tool_id]
-    appearance = use_grip(tab.keys.APPEARANCE, env.ctx)
+    appearance = use_grip(tab.keys.APPEARANCE)
     with Qt.CQWidget(styleSheet=panel_sheet(appearance), objectName="surface"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(0, 0, 0, 0), spacing=0):
             body(env)
