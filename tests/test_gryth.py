@@ -154,6 +154,10 @@ def run():
             finally:
                 area.setMinimumWidth(minimum)
                 area.setMaximumWidth(maximum)
+            # Gryth sizes the dock as a fraction of the window. Give its
+            # parent room before testing the 320 px horizontal layout.
+            main.resize(1800, main.height())
+            wait(lambda: area.parentWidget().width() >= 320)
             area.setFixedWidth(320)
             wait(lambda: readable(False))
             assert not desk.errors
