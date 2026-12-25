@@ -4,6 +4,7 @@
 from importlib.metadata import version
 
 from grip_pyrolyze import use_grip
+from gryth import Keys
 from gryth_pyrolyze import TAB
 from pyrolyze.api import ComponentRef, pyrolyze, use_effect, use_memo, use_state
 from pyrolyze_qt6.extensions.desktop import WallpaperLayer
@@ -11,7 +12,7 @@ from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from PySide6.QtCore import QMargins, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from gyldan_admin import runtime as rt
+from gyldan_admin import graph, runtime as rt
 from gyldan_admin.data.grips import CATALOG, SCHEMA, TARGET
 from gyldan_admin.qt6.catalog import catalog_view
 from gyldan_admin.qt6.console import console_view
@@ -105,15 +106,17 @@ def expire_notice(notice, dismiss):
     return timer.stop
 
 
+STATUS = Keys(graph.registry)
+
+
 @pyrolyze
-def status_view(desk):
-    context = use_memo(lambda: rt.ui_ctx(desk.main), deps=(desk,))
-    catalog = use_grip(CATALOG, context)
-    target = use_grip(TARGET, context)
-    schema = use_grip(SCHEMA, context)
-    windows = use_grip(desk.keys.WINDOWS, context)
-    appearance = use_grip(desk.keys.APPEARANCE, context)
-    notice = use_grip(desk.notice_key, context)
+def status_view():
+    catalog = use_grip(CATALOG)
+    target = use_grip(TARGET)
+    schema = use_grip(SCHEMA)
+    windows = use_grip(STATUS.WINDOWS)
+    appearance = use_grip(STATUS.APPEARANCE)
+    notice = use_grip(STATUS.key("STATUS_NOTICE"))
     dismissed, dismiss = use_state(None)
     use_effect(lambda: expire_notice(notice, dismiss), deps=(notice,))
     versions = use_memo(lambda: f"GRIP {version('grip-pyrolyze')} · Gyldan {version('gyldan')}", deps=())

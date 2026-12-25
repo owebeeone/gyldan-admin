@@ -54,6 +54,7 @@ automatically. With several databases, choose one in **Catalog**.
 Install the optional desktop with `python -m pip install "gyldan-admin[gryth]==0.0.0a1"` on Python 3.14. To run tests from a checkout, use a separate environment.
 The distribution is `pyrolyze-gryth[qt6]`. It provides the `gryth` and
 `gryth_pyrolyze` imports. No example plugins or demo launcher are needed.
+For the current checkout, install the matching Gryth source editable after installing the extra. The published 0.1.3 wheel lacks the reactive navigation and status outlets.
 
 ```sh
 uv venv --python 3.14 scratch/host-venv

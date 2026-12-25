@@ -29,16 +29,16 @@ def theme_wallpaper(scheme):
         return image.convert("RGB")
 
 
-def navigation(desk):
+def navigation(pick_directory, open_tool, settings):
     yield PanelItem("open", "button", "Open Catalog…",
-                    partial(desk.adapter.pick_directory, service.catalog_tap.open))
+                    partial(pick_directory, service.catalog_tap.open))
     for name, label in (
         ("catalog", "Catalog"), ("handles", "Handles"), ("query", "New Query"),
         ("inspector", "Inspector"), ("console", "Console"),
     ):
         key = "gyldan." + name
-        yield PanelItem(key, "button", label, partial(desk.open, ToolLink(key)))
-    yield PanelItem("settings", "button", "Settings", desk.settings)
+        yield PanelItem(key, "button", label, partial(open_tool, ToolLink(key)))
+    yield PanelItem("settings", "button", "Settings", settings)
 
 
 def title(tab, p):
@@ -73,15 +73,15 @@ class Workbench(Desktop):
     def __init__(self, store, adapter):
         super().__init__(
             graph.grok, backend=adapter.backend, store=store,
-            navigation=Navigation(brand="Gyldan", navigation=navigation, menu_only=True),
-            status_view=adapter.status_view,
-            theme_wallpaper=theme_wallpaper,
-            roles={"explorer": "side", "stage": "main", "detail": "detail", "pulse": "pulse", "crew": "detail"},
             layout=PaneGroup(("side", "main"), weights=(330, 1160)),
-            lazy_panes={"detail": with_inspector, "pulse": with_console},
-            default_theme="gyldan",
             can_access=lambda _: False,
         )
+        self.configure_navigation(Navigation("Gyldan", menu_only=True))
+        self.pane("side", roles=("explorer",))
+        self.pane("main", roles=("stage",))
+        self.pane("detail", roles=("detail", "crew"), expand=with_inspector)
+        self.pane("pulse", roles=("pulse",), expand=with_console)
+        self.set_default_theme("gyldan")
         self.adapter = adapter
         self.session = {}
         self.pinned_version = None
@@ -115,7 +115,12 @@ class Workbench(Desktop):
         sessions = service.sessions
         return Plugin(
             keys.plugin("gyldan.admin"),
+            navigation=keys.key("gyldan.navigation"),
+            status_views={self.backend: self.adapter.status_view},
+            theme_wallpaper=theme_wallpaper,
             root_taps=lambda _: (
+                atom(keys.key("gyldan.navigation"), initial=tuple(navigation(
+                    self.adapter.pick_directory, self.open, self.settings))),
                 self.tabs,
                 atom(DESKTOP_OPEN_TOOL, initial=self.open_panel),
                 atom(DESKTOP_PICK_DIRECTORY, initial=self.adapter.pick_directory),

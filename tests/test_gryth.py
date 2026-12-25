@@ -329,8 +329,10 @@ def run():
 
         levels = list(map(luminance, selected_colors()))
         assert (max(levels) + .05) / (min(levels) + .05) >= 4.5
+        # Clear both native hover and focus tint before testing exact colors.
         handle.clearFocus()
-        wait(lambda: handle.isChecked() and {"#243347", "#dde3ee"} <= selected_colors())
+        QTest.mouseMove(main, QPoint(1, 1))
+        wait(lambda: not handle.hasFocus() and handle.isChecked() and {"#243347", "#dde3ee"} <= selected_colors())
         choose("Console")
         field = wait(lambda: next((w for w in app.allWidgets() if isinstance(w, QLineEdit)
                                    and w.objectName() == "console-input"), None))
