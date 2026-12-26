@@ -64,7 +64,8 @@ scratch/host-venv/Scripts/python -m pytest tests
 ```
 
 Run the original command from the first environment in a separate terminal.
-Both desktops open read-only sessions. The Python console runs trusted local
+Both desktops browse with read-only sessions. Deleting a handle opens a
+writable session for that one operation. The Python console runs trusted local
 code with the user's normal Python privileges.
 
 The **Gyldan Gryth** window starts with Welcome and Catalog. Choose **Watch** next to a
@@ -87,7 +88,7 @@ fresh committed view.
 | Tool | Area | What it shows |
 | --- | --- | --- |
 | Catalog | explorer | Catalog directory, databases with discovery problems, and the concepts and property definitions of the selected handle, watched live. |
-| Handles | explorer | Shows parent and child links. Select a handle to see its committed version and use it across tools. Choose **Refresh handles** in the tree to pick up structural changes. |
+| Handles | explorer | Shows parent and child links. Select a handle to see its committed version and use it across tools. Choose **Refresh handles** in the tree to pick up structural changes. **Delete handle…** permanently deletes the selected child after a confirmation. It needs a GyldanDB with handle deletion, and is disabled while the handle has children. |
 | Instances | stage | Every instance of a concept as a live query. Rows update in place by UUID; the header shows the committed version of the applied rows. |
 | Query | stage | A concept, a typed filter and an optional reference step compiled to a Core `Selection`. A filter clause can test a property reached through single references, such as `copy.book.title = Dune`. **Run once** evaluates on one fixed view; **Watch** subscribes. |
 | Inspector | detail | One object with typed values and navigable references, including references in keyed entries. **Keep** opens followed objects in a separate tab in the same pane. Object links use the pinned version. A typed handle link switches the workspace to that handle after checking that it exists in the current database. |
@@ -101,7 +102,7 @@ The sample has three child handles: a branch with its own commit, a handle
 under that branch, and an overlay. `gyldan-admin-sample DIR --handles` adds
 them to a sample created before they existed.
 
-All sessions are read-only. The transaction editor (Preview, Commit, Rollback)
+Data is read-only. Deleting a handle is the only change the tool makes. The transaction editor (Preview, Commit, Rollback)
 is the design's second prototype and is not built.
 
 ## Architecture

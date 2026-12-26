@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA, TARGET
+from gyldan_admin.qt6.handle_delete import delete_action, deletion_status
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, plural
 
 NO_BAR = QtCore.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -73,6 +74,8 @@ def handles_view(env) -> None:
                             )
                     if current == handle.key:
                         handle_card(handle, ctx)
+                        delete_action(handle, ctx)
+                deletion_status(ctx)
                 if handles.state == "live":
                     Qt.CQPushButton("Refresh handles", on_clicked=partial(call, cmd, "refresh_handles"))
                 Qt.CQLabel("", sizePolicy=GROW_V)

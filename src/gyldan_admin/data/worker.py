@@ -29,6 +29,7 @@ from .model import (
 
 BUILTIN_CONCEPTS = frozenset({"concept", "property"})
 POLL_SECONDS = 1.0
+DELETE_WAIT_SECONDS = 5.0
 
 
 def resolve_handle(session, handle: str, path: tuple[str, ...] = ()):
@@ -75,6 +76,8 @@ def explain(error: BaseException) -> str:
             "rebuilding": "recovery required: a writable open must rebuild this database first",
             "not_trusted": "not trusted for read-only open: open it writable once to recover",
             "busy": "busy: another process holds the database",
+            "handle_deleted": "this handle was deleted",
+            "handle_has_children": str(error),
         }
         return f"refused · {hints.get(reason, reason)}"
     text = str(error).strip("'\"") or type(error).__name__
@@ -103,6 +106,17 @@ class Sessions:
 
     def handles(self, target: Target) -> tuple[HandleInfo, ...]:
         return read_handles(self._session(target))
+
+    def delete_handle(self, target: Target, identity: str) -> bool:
+        """Permanently delete a handle. False means files remain while it is in use. Blocking.
+
+        This is the only write the tool makes. It opens its own writable
+        session and closes it again.
+        """
+        with shared.Catalog(target.path).open(database_id=target.database_id) as session:
+            if not hasattr(session, "delete_handle"):
+                raise RuntimeError("Update Gyldan to delete handles.")
+            return session.delete_handle(identity, wait=DELETE_WAIT_SECONDS).state.value == "deleted"
 
     def release(self, target: Target | None) -> None:
         """Close the shared session of ``target``'s database. Blocking."""

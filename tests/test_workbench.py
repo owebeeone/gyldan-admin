@@ -679,6 +679,70 @@ def test_handles_tool_lists_the_tree_and_a_child_target_follows_commits(bench):
     desktop.close_tab(tool.record.id)
 
 
+def test_deleting_the_handle_on_screen_returns_every_tool_to_main(bench):
+    from PySide6.QtWidgets import QPushButton
+    from gyldan_core import HandleEnum
+    import gyldan_shared as shared
+
+    from gyldan_admin import runtime as rt
+    from gyldan_admin.data.grips import CATALOG_CMD, HANDLE_DELETION, HANDLES, SCHEMA, TARGET
+    from gyldan_admin.plugin_api import ToolLink
+    from gyldan_admin.runtime import UiCtx
+
+    app, desktop, catalog, _state = bench
+    info = shared.Catalog(catalog).databases()[0]
+    with shared.Catalog(catalog).open(database_id=info.database_id) as session:
+        parent = session.get_handle("main").create_handle(HandleEnum.OVERLAY)
+        doomed = parent.create_handle(HandleEnum.OVERLAY).get_id()
+        parent = parent.get_id()
+
+    cmd = rt.ui_ctx().get(CATALOG_CMD)
+    desktop.open_tool(ToolLink("handles"))
+    tool = tabs(desktop, "handles")[0]
+    cmd.refresh_handles()
+    known = lambda: {handle.id for handle in UiCtx(tool.context).get(HANDLES).handles}  # noqa: E731
+    pump(app, lambda: {parent, doomed} <= known(), message="new handles")
+
+    def button(name):
+        return next((item for item in app.allWidgets() if isinstance(item, QPushButton)
+                     and item.objectName() == name and item.isVisibleTo(item.window())), None)
+
+    def shown(name):
+        pump(app, lambda: button(name) is not None, message=name)
+        return button(name)
+
+    try:
+        assert button("deleteHandle") is None  # main has no delete action
+        cmd.select_handle(parent)
+        assert not shown("deleteHandle").isEnabled()  # it still has a child
+        cmd.delete_handle(parent)  # the session refuses it too
+        pump(app, lambda: doomed in rt.ui_ctx().get(HANDLE_DELETION)[1], message="refusal naming the child")
+        pump(app, lambda: parent in known(), message="the refused handle is still listed")
+
+        for identity in (doomed, parent):
+            path = (parent, doomed) if identity == doomed else (parent,)
+            cmd.select_handle(identity, path)
+            pump(app, lambda: rt.ui_ctx().get(SCHEMA).handle_id == identity, message="schema on the child")
+            pump(app, lambda: button("deleteHandle") is not None and button("deleteHandle").isEnabled(),
+                 message="enabled delete action")
+            button("deleteHandle").click()
+            shown("cancelDelete").click()
+            shown("deleteHandle").click()
+            assert identity in known()  # asking and cancelling delete nothing
+            shown("confirmDelete").click()
+            pump(app, lambda: rt.ui_ctx().get(HANDLE_DELETION) == (identity, f"Deleted {identity[:8]}."),
+                 message="deletion outcome")
+            pump(app, lambda: known() and identity not in known(), message="refreshed handles")
+            assert rt.ui_ctx().get(TARGET).handle == "main"
+        pump(app, lambda: rt.ui_ctx().get(SCHEMA).state == "live", message="schema back on main")
+        compact = {parent.replace("-", ""), doomed.replace("-", "")}
+        assert not [path for path in (catalog / ".gyldan").iterdir() if path.suffix != ".lock"
+                    and any(name in path.name.replace("-", "") for name in compact)]
+    finally:
+        cmd.select_handle("main")
+        desktop.close_tab(tool.record.id)
+
+
 def test_a_grip_published_from_worker_threads_renders_on_the_qt_thread(bench):
     import threading
 

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QSizePolicy
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CATALOG_CMD, HANDLES, SCHEMA, TARGET
+from gyldan_admin.qt6.handle_delete import delete_action, deletion_status
 from gyldan_admin.widgets.fmt import call
 
 ROW = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -150,5 +151,7 @@ def handles_view(env):
                 Qt.CQWidget(objectName="treeSpacer", minimumHeight=6, maximumHeight=6)
                 if selected is not None:
                     details(selected, env.ctx)
+                    delete_action(selected, env.ctx)
+                deletion_status(env.ctx)
                 if handles.state == "live":
                     Qt.CQPushButton("Refresh handles", on_clicked=partial(call, cmd, "refresh_handles"))

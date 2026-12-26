@@ -39,12 +39,13 @@ from gyldan_core import graph
 from .. import graph as rt
 from . import worker as gw
 from .grips import (
-    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES, HANDLE_LINK_ERROR, HANDLE_REQUEST, INSPECTION,
+    CATALOG, CATALOG_CMD, CATALOG_REQUEST, CONSOLE, CONSOLE_BUSY, CONSOLE_CMD, HANDLES,
+    HANDLE_DELETION, HANDLE_LINK_ERROR, HANDLE_REQUEST, INSPECTION,
     INSPECTION_CMD, QUERY, QUERY_ERROR, ROWS, ROWS_CMD, SCHEMA, TARGET,
 )
 from .model import (
     LABEL_FIELDS, CatalogRequest, CatalogView, HandlesView, Inspection, QuerySpec, Row, RowSet, SchemaView,
-    Target, version_text,
+    Target, short, version_text,
 )
 from .query_text import QueryError, compile_spec, scan_all
 
@@ -84,11 +85,13 @@ class CatalogTap(StateTap):
 
     def __init__(self, sessions: gw.Sessions) -> None:
         super().__init__({CATALOG_REQUEST: CatalogRequest(), CATALOG_CMD: self, TARGET: None,
-                          HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default, HANDLE_REQUEST: HANDLE_REQUEST.default})
+                          HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default, HANDLE_REQUEST: HANDLE_REQUEST.default,
+                          HANDLE_DELETION: HANDLE_DELETION.default})
         self._sessions = sessions
         self._listing = CatalogView()
         self._wanted = ("", "main")
         self._handle_request = 0
+        self._deleting = False
 
     def open(self, path: str, database_id: str = "", handle: str = "main") -> None:
         """List ``path``. Select ``database_id`` if given, else a lone database."""
@@ -146,6 +149,33 @@ class CatalogTap(StateTap):
 
         asyncio.run_coroutine_threadsafe(resolve(), rt.grok.get_async_loop())
 
+    def delete_handle(self, identity: str) -> None:
+        """Permanently delete a child handle. Tools reading it move to main first."""
+        target = self.value(TARGET)
+        if target is None or self._deleting:
+            return
+        self._deleting = True
+        name = short(identity)
+        self.put({HANDLE_DELETION: (identity, f"Deleting {name}…")})
+        if target.handle == identity or identity in target.handle_path:
+            self.select_handle("main")
+
+        async def delete() -> None:
+            try:
+                finished = await asyncio.to_thread(self._sessions.delete_handle, target, identity)
+            except Exception as error:
+                message = f"Could not delete {name}. {gw.explain(error)}"
+            else:
+                message = f"Deleted {name}." if finished else (
+                    f"Deleted {name}. Its files go when the last session using it closes.")
+            self._deleting = False
+            self.put({HANDLE_DELETION: (identity, message)})
+            current = self.value(TARGET)
+            if current is not None and (current.path, current.database_id) == (target.path, target.database_id):
+                self.refresh_handles()
+
+        asyncio.run_coroutine_threadsafe(delete(), rt.grok.get_async_loop())
+
     def listed(self, request: CatalogRequest, view: CatalogView) -> None:
         """The inventory for ``request`` arrived: keep or choose the target."""
         if request != self.value(CATALOG_REQUEST):
@@ -172,6 +202,8 @@ class CatalogTap(StateTap):
         updates = {}
         if target != previous:
             updates.update({TARGET: target, HANDLE_LINK_ERROR: HANDLE_LINK_ERROR.default})
+        if changed:
+            updates[HANDLE_DELETION] = HANDLE_DELETION.default
         if changed or refresh:
             updates[HANDLE_REQUEST] = (target, self.value(HANDLE_REQUEST)[1] + 1)
         if updates:
