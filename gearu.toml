@@ -16,4 +16,12 @@ manifest = "pyproject.toml"
 checks = [
     ["uv", "run", "--no-project", "--python", "3.14", "python", "scripts/check_release.py"],
 ]
-github_notes = "Gyldan Admin {tag} adds sortable live results, improved handle navigation, streamed journal replay and on-demand relationship loading. Workbench panels use the active Gryth tab through GRIP."
+github_notes = """
+Gyldan Admin {tag} moves to Gyldan 0.1.0rc1 and Gryth 0.1.4.
+
+- Live results can be sorted by column.
+- Child handles can be deleted after confirmation.
+- Handle lookup, history and navigation are improved, and relationships load on demand.
+- Journal replay is streamed.
+- Navigation, status and wallpaper are Gryth plugins, and panels follow the active Gryth tab.
+"""
