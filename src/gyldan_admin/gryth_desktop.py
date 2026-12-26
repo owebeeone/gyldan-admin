@@ -5,7 +5,7 @@ from functools import lru_cache, partial
 from importlib.resources import files
 
 from grip_core import create_atom_value_tap as atom
-from gryth import LinkField, Plugin, Tool, ToolLink
+from gryth import Keys, LinkField, Plugin, Tool, ToolLink
 from gryth_pyrolyze import AccessPolicy, Desktop, Navigation
 from gryth_pyrolyze.storage import SessionStore
 from gryth_pyrolyze.components import settings_plugin
@@ -19,6 +19,13 @@ from .view_contract import (
     DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, DESKTOP_SET_TAB_PARAMS,
     DESKTOP_TABS, TabRecord,
 )
+
+
+# The admin graph never authorizes Gryth document edits. Workspace
+# settings remain writable independently of the remote Gyldan service.
+_access = atom(Keys(graph.registry).ACCESS, initial=AccessPolicy(can_access=lambda _: False))
+graph.home.register_tap(_access)
+graph.at_shutdown(lambda: graph.home.unregister_tap(_access))
 
 
 @lru_cache(maxsize=2)
@@ -72,7 +79,7 @@ class Workbench(Desktop):
     """Gryth owns the layout and bindings. Only local workspace edits are writable."""
 
     def __init__(self, store, adapter):
-        super().__init__(graph.grok, backend=adapter.backend, access=AccessPolicy(can_access=lambda _: False))
+        super().__init__(graph.grok, backend=adapter.backend)
         self.configure_layout(PaneGroup(("side", "main"), weights=(330, 1160)))
         if store:
             SessionStore(self, store)
