@@ -6,7 +6,8 @@ from importlib.resources import files
 
 from grip_core import create_atom_value_tap as atom
 from gryth import LinkField, Plugin, Tool, ToolLink
-from gryth_pyrolyze import Desktop, Navigation
+from gryth_pyrolyze import AccessPolicy, Desktop, Navigation
+from gryth_pyrolyze.storage import SessionStore
 from gryth_pyrolyze.components import settings_plugin
 from pyrolyze.desktop import PanelItem
 from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected
@@ -71,11 +72,10 @@ class Workbench(Desktop):
     """Gryth owns the layout and bindings. Only local workspace edits are writable."""
 
     def __init__(self, store, adapter):
-        super().__init__(
-            graph.grok, backend=adapter.backend, store=store,
-            layout=PaneGroup(("side", "main"), weights=(330, 1160)),
-            can_access=lambda _: False,
-        )
+        super().__init__(graph.grok, backend=adapter.backend, access=AccessPolicy(can_access=lambda _: False))
+        self.configure_layout(PaneGroup(("side", "main"), weights=(330, 1160)))
+        if store:
+            SessionStore(self, store)
         self.configure_navigation(Navigation("Gyldan", menu_only=True))
         self.pane("side", roles=("explorer",))
         self.pane("main", roles=("stage",))

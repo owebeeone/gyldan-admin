@@ -116,7 +116,7 @@ def run():
 
         wait(lambda: desk.read(SCHEMA).state == "live")
         assert desk.read(TARGET).name == "library"
-        assert not desk.permissions and not desk.edit("doc", "content")
+        assert not desk.access.permissions and not desk.edit("doc", "content")
         assert not desk.navigation.allow_debug
         main = wait(lambda: next((w for w in app.topLevelWidgets()
                                   if w.isVisible() and w.findChild(QTabWidget, "main")), None))
