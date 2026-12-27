@@ -51,7 +51,7 @@ accept the same positional catalog directory. Use the folder containing the
 journals. The selected catalog opens at startup. A lone database is selected
 automatically. With several databases, choose one in **Catalog**.
 
-Install the optional desktop with `python -m pip install "gyldan-admin[gryth]==0.0.0a2"` on Python 3.14. To run tests from a checkout, use a separate environment.
+Install the optional desktop with `python -m pip install "gyldan-admin[gryth]==0.1.0rc1"` on Python 3.14. To run tests from a checkout, use a separate environment.
 The distribution is `pyrolyze-gryth[qt6]`. It provides the `gryth` and
 `gryth_pyrolyze` imports. No example plugins or demo launcher are needed.
 The extra requires `pyrolyze-gryth` 0.1.4, which provides the reactive navigation and status outlets.
