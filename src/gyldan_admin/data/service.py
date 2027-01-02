@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from .. import graph as rt
-from . import taps
+from . import ontology, taps
 from .grips import CATALOG
 from .worker import Sessions
 
 sessions = Sessions()
 catalog_tap = taps.CatalogTap(sessions)
+rt.home.register_tap(ontology.selection)
+rt.home.register_tap(ontology.change_selection)
 rt.home.register_tap(catalog_tap)
 rt.home.register_tap(taps.CatalogListTap(catalog_tap))
 rt.home.register_tap(taps.SchemaTap())

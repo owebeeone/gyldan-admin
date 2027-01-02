@@ -14,7 +14,8 @@ from PySide6.QtCore import Qt as QtCore
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 from gyldan_admin.data.grips import CATALOG, CATALOG_CMD, SCHEMA, TARGET
-from gyldan_admin.qt6.native import install_catalog_actions
+from gyldan_admin.data.ontology import CHANGE, SELECTION, follow
+from gyldan_admin.qt6.native import install_catalog_actions, reveal_concept
 from gyldan_admin.view_contract import DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, ToolLink
 from gyldan_admin.widgets.fmt import GROW_H, GROW_V, call, launch, plural
 
@@ -28,11 +29,6 @@ def _typed(drafts, set_edit, path: str, text: str) -> None:
     set_edit(drafts["path"])
 
 
-def _choose(drafts, set_selected, name):
-    drafts["concept"] = name
-    set_selected(name)
-
-
 def _pick(pick, cmd) -> None:
     if callable(pick) and cmd is not None:
         pick(cmd.open)
@@ -42,7 +38,7 @@ def _pick(pick, cmd) -> None:
 def concept_properties(concept) -> None:
     with Qt.CQWidget(objectName="card"):
         with Qt.CQVBoxLayout(contentsMargins=QMargins(10, 8, 10, 8), spacing=3):
-            Qt.CQLabel(f"{concept.name} properties", objectName="section")
+            Qt.CQLabel(f"{concept.name} properties", objectName="section", on_mount=reveal_concept)
             if len(concept.properties) == 0:
                 Qt.CQLabel("No properties defined.", objectName="faint")
             for prop in keyed(concept.properties, key=lambda prop: prop.name):
@@ -66,7 +62,9 @@ def catalog_view(env) -> None:
     # another path is opened, the field shows that path again.
     edit, set_edit = use_state(env.drafts.get("path", (catalog.path, catalog.path)))
     draft = edit[1] if edit[0] == catalog.path else catalog.path
-    selected, set_selected = use_state(env.drafts.get("concept", ""))
+    selection = use_grip(SELECTION, ctx)
+    change = use_grip(CHANGE, ctx)
+    selected = selection.name
     shown = schema.concept(selected)
     user_concepts = tuple(concept for concept in schema.concepts if not concept.builtin)
     builtin_concepts = tuple(concept for concept in schema.concepts if concept.builtin)
@@ -116,6 +114,11 @@ def catalog_view(env) -> None:
                                 on_clicked=partial(launch, open_tool, ToolLink("handles")),
                             )
 
+                    Qt.CQPushButton(
+                        "Ontology ▸", objectName="ghost", toolTip="Map references on this handle",
+                        on_clicked=partial(launch, open_tool, ToolLink("ontology", {"concept": shown.name} if shown else {})),
+                    )
+
                 Qt.CQLabel(
                     f"CONCEPTS · live {schema.version}" if schema.state == "live" else "CONCEPTS",
                     objectName="section",
@@ -131,7 +134,7 @@ def catalog_view(env) -> None:
                                 f"{concept.name}   ·   {plural(len(concept.properties), 'property').replace('propertys', 'properties')}",
                                 objectName="item", checkable=True, checked=selected == concept.name,
                                 sizePolicy=GROW_H, toolTip="Show this concept's property definitions",
-                                on_clicked=partial(_choose, env.drafts, set_selected, "" if selected == concept.name else concept.name),
+                                on_clicked=partial(follow, change, selection, selected, concept.name),
                             )
                             Qt.CQPushButton(
                                 "Watch ▸", objectName="ghost", toolTip=f"Open a live table of {concept.name} instances",
@@ -147,7 +150,7 @@ def catalog_view(env) -> None:
                             Qt.CQPushButton(
                                 concept.name, objectName="item", checkable=True, checked=selected == concept.name,
                                 sizePolicy=GROW_H,
-                                on_clicked=partial(_choose, env.drafts, set_selected, "" if selected == concept.name else concept.name),
+                                on_clicked=partial(follow, change, selection, selected, concept.name),
                             )
                             Qt.CQPushButton(
                                 "Watch ▸", objectName="ghost",

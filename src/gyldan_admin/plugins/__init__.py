@@ -10,3 +10,4 @@ from . import query  # noqa: F401
 from . import instances  # noqa: F401
 from . import inspector  # noqa: F401
 from . import console  # noqa: F401
+from . import ontology  # noqa: F401, I001

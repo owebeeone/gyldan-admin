@@ -358,3 +358,28 @@ def inspect(view, uuid: str, trail: tuple[tuple[str, str], ...], pinned: bool) -
         state="ready", uuid=uuid, label=_label(record), concept=_text(concept, "name"),
         version=version_text(raw_version), fields=tuple(fields), trail=trail, pinned=pinned, raw_version=raw_version,
     )
+
+
+async def count_views(target):
+    """Yield committed snapshots on the same version boundaries as the row tools."""
+    catalog = shared.Catalog(target.path)
+    database = await asyncio.to_thread(catalog.open, database_id=target.database_id, read_only=True)
+    try:
+        reader = await asyncio.to_thread(resolve_handle, database, target.handle, target.handle_path)
+        if target.handle == "main":
+            async with catalog.open_changes(target.database_id, handle="main", interval=0.5) as changes:
+                yield await asyncio.to_thread(reader.snapshot, committed=True)
+                async for _ in changes:
+                    yield await asyncio.to_thread(reader.snapshot, committed=True)
+        else:
+            while True:
+                yield await asyncio.to_thread(reader.snapshot, committed=True)
+                await asyncio.sleep(POLL_SECONDS)
+    finally:
+        await asyncio.to_thread(database.close)
+
+
+def count_records(view, name):
+    """Watch's concept scan, without collecting record bodies."""
+    selection = graph.Selection((graph.Rule("rows", graph.Scan(name), graph.Detail.REF),))
+    return len(graph.evaluate(view, selection).records)

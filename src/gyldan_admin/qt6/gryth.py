@@ -19,6 +19,7 @@ from gyldan_admin.qt6.console import console_view
 from gyldan_admin.qt6.handle_tree import handles_view
 from gyldan_admin.qt6.inspector import inspector_view
 from gyldan_admin.qt6.instances import instances_view
+from gyldan_admin.qt6.ontology import ontology_view
 from gyldan_admin.qt6.query import query_view
 from gyldan_admin.qt6.appearance import panel_sheet
 from gyldan_admin.view_contract import TabEnv
@@ -54,6 +55,7 @@ backend = "qt6"
 PANELS = {
     "catalog": catalog_view,
     "handles": handles_view,
+    "ontology": ontology_view,
     "instances": instances_view,
     "query": query_view,
     "inspector": inspector_view,

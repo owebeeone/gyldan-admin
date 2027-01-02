@@ -10,10 +10,10 @@ from gryth_pyrolyze import AccessPolicy, Desktop, Navigation
 from gryth_pyrolyze.storage import SessionStore
 from gryth_pyrolyze.components import settings_plugin
 from pyrolyze.desktop import PanelItem
-from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected
+from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, pane_bounds
 
 from . import graph
-from .data import service, taps
+from .data import ontology, service, taps
 from .data.grips import CATALOG, CATALOG_REQUEST, INSPECTION_CMD, SCHEMA, TARGET
 from .view_contract import (
     DESKTOP_OPEN_TOOL, DESKTOP_PICK_DIRECTORY, DESKTOP_SET_TAB_PARAMS,
@@ -41,7 +41,7 @@ def navigation(pick_directory, open_tool, settings):
     yield PanelItem("open", "button", "Open Catalog…",
                     partial(pick_directory, service.catalog_tap.open))
     for name, label in (
-        ("catalog", "Catalog"), ("handles", "Handles"), ("query", "New Query"),
+        ("catalog", "Catalog"), ("handles", "Handles"), ("ontology", "Ontology"), ("query", "New Query"),
         ("inspector", "Inspector"), ("console", "Console"),
     ):
         key = "gyldan." + name
@@ -59,6 +59,18 @@ def title(tab, p):
             return tab.tool.label
         return f"{concept}: {p['filter']}" if p.get("filter") else concept
     return tab.title
+
+
+def right_neighbor(layout, source):
+    """Nearest right pane with a shared vertical span, preferring the longest overlap."""
+    bounds = pane_bounds(layout, (0, 0, 10000, 10000), gap=0)
+    x, y, width, height = bounds[source]
+    candidates = []
+    for region, (left, top, _, h) in bounds.items():
+        overlap = min(y + height, top + h) - max(y, top)
+        if left >= x + width and overlap > 0:
+            candidates.append((left, -overlap, top, region))
+    return min(candidates)[-1] if candidates else None
 
 
 def with_console(node):
@@ -137,6 +149,8 @@ class Workbench(Desktop):
                 "gyldan.welcome": panel("welcome", "stage"),
                 "gyldan.catalog": panel("catalog", "explorer"),
                 "gyldan.handles": panel("handles", "explorer", lambda _: [taps.HandlesTap(sessions)]),
+                "gyldan.ontology": panel("ontology", "stage", lambda seed: ontology.taps(seed.params),
+                                          fields("concept")),
                 "gyldan.query": panel(
                     "query", "stage",
                     lambda seed: taps.query_taps(sessions, seed.guard(partial(self.retarget, seed.id)), seed.params),
@@ -180,6 +194,34 @@ class Workbench(Desktop):
         return self.open(ToolLink("gyldan." + link.tool_id, link.params),
                          pinned_version=link.transient.get("version"), beside=link.transient.get("beside"))
 
+    def watch_beside_ontology(self, link, source):
+        board = self.workbench
+        right = right_neighbor(board.presentation.docking_layout, source.id)
+        existing = next((t for t in self.sessions.values() if not t.retired
+                         and t.tool_id == link.tool_id and t.params == link.params), None)
+        if right:
+            if existing is None:
+                return super().open(link, region=right)
+            pane = next(r for r in board.presentation.regions if r.id == right)
+            if any(tab.id == existing.id for tab in pane.tabs):
+                self.reveal(existing.id)
+                return Applied(existing.id)
+            return board.move(existing.id, region=right)
+
+        # Split only the ontology's pane, preserving custom splits elsewhere.
+        result = Applied(existing.id) if existing else super().open(link, region=source.id)
+        if not isinstance(result, Applied):
+            return result
+        placement = board.split(result.tab_id, region=source.id, edge="right")
+        if isinstance(placement, Rejected):
+            if existing is None:
+                self.close(result.tab_id)
+            self.reveal(source.selected)
+            return placement
+        self.reveal(source.selected)
+        self.reveal(result.tab_id)
+        return result
+
     def open(self, link, *, pinned_version=None, beside=None, **options):
         if self.stopping or self.resetting:
             return Rejected("desktop closing")
@@ -191,6 +233,11 @@ class Workbench(Desktop):
             link = self.checked(link)
         except (TypeError, ValueError):
             return Rejected("invalid tool link")
+        if link.tool_id == "gyldan.instances" and beside is None and not options:
+            for pane in self.workbench.presentation.regions:
+                current = self.sessions.get(pane.selected)
+                if current and current.tool_id == "gyldan.ontology":
+                    return self.watch_beside_ontology(link, pane)
         region = None
         if beside is not None:
             if not self.live(beside):
@@ -206,6 +253,8 @@ class Workbench(Desktop):
                 break
             if link.tool_id == "gyldan.instances" and tab.params != link.params:
                 continue
+            if link.tool_id == "gyldan.ontology" and link.params.get("concept"):
+                ontology.select_link(link.params)
             if link.tool_id == "gyldan.inspector":
                 if tab.params.get("keep"):
                     continue

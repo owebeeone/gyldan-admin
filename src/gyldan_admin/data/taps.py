@@ -745,3 +745,65 @@ class ConsoleTap(StateTap):
                 output.write(f"{gw.explain(error)}\n")
         text = output.getvalue()
         return text if not text or text.endswith("\n") else text + "\n"
+
+
+class CountTap(_StreamTap):
+    """Only the current handle version is cached. Queries stay off the UI thread."""
+
+    def __init__(self):
+        from .ontology import COUNTS, SELECTION
+        super().__init__(COUNTS, home_params=(TARGET, SCHEMA, SELECTION))
+        self._cache_key = None
+        self._counts = {}
+
+    def _request(self, params):
+        from .ontology import SELECTION, project
+        target = params.home_params[TARGET]
+        schema = params.home_params[SCHEMA]
+        state = params.home_params[SELECTION]
+        view = project(schema, state)
+        if target is not None and view is not None:
+            return target, schema.handle_id, view.visible(state.direction)
+        return None
+
+    def _request_key(self, params):
+        request = self._request(params)
+        return repr(request) if request else None
+
+    def _subscribe(self, params, cancel):
+        return self._values(*self._request(params))
+
+    async def _values(self, target, handle_id, names):
+        scope = (target, handle_id)
+        yield scope, {}, ""
+        try:
+            async with aclosing(gw.count_views(target)) as snapshots:
+                last = None
+                async for snapshot in snapshots:
+                    if snapshot.get_id() != handle_id:
+                        return
+                    key = (scope, snapshot.get_version())
+                    if key == last:
+                        continue
+                    last = key
+                    if self._cache_key != key:
+                        self._cache_key, self._counts = key, {}
+                    cache = self._counts
+                    counts = {n: cache[n] for n in names if n in cache}
+                    yield scope, dict(counts), ""
+                    for name in names:
+                        if name in cache:
+                            continue
+                        # The snapshot's owning session must outlive the worker
+                        # even when the tab closes halfway through a scan.
+                        job = asyncio.create_task(asyncio.to_thread(gw.count_records, snapshot, name))
+                        try:
+                            counts[name] = cache[name] = await asyncio.shield(job)
+                        except asyncio.CancelledError:
+                            await asyncio.gather(job, return_exceptions=True)
+                            raise
+                        except Exception as error:
+                            counts[name] = gw.explain(error)
+                        yield scope, dict(counts), ""
+        except Exception as error:
+            yield scope, {}, gw.explain(error)

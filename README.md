@@ -253,3 +253,36 @@ Admin reads the hierarchy when opening a database in Handles or refreshing
 the catalog or tree. Selecting a handle follows its ownership path with
 `child_by_id()`. Only the active handle shows its version, supplied by the
 schema stream. Child tables still poll the selected handle for changes.
+
+## Explore an ontology
+
+Open a database in Catalog and choose **Ontology** beneath the active handle.
+Expanding a concept in Catalog first starts the diagram there. Search by concept
+or property name. Select a concept to see one hop of incoming references on
+the left and outgoing references on the right. Use **Top down** for tiers or
+**Float** for a spring layout. Each reference field has its own node.
+A question mark marks an optional property. Scroll over the graph to zoom,
+drag a node to move it, or press Home with the graph focused to fit.
+
+Click a neighbour or a reference in the list to follow it. **Back** returns
+to the previous concept. **Watch** opens the selected concept's live table.
+The diagram follows Admin's existing schema subscription and includes built-in
+concepts. It describes declared reference targets, even when no records exist.
+It cannot infer relationships encoded in text or display application code
+that was never stored in Gyldan.
+
+Catalog and Ontology share the selected concept. Selecting a neighbour reveals
+its fields in Catalog. Select a Catalog concept to refocus the diagram.
+Visible nodes show a count from a read-only committed scan. Amber with an
+ellipsis means pending, dark with zero means empty, green means populated,
+and an exclamation mark indicates a failed count. Counts are shared between
+repeated nodes and cached for the current handle version while the tool is open.
+
+In the Gryth desktop, drag a tab into a pane's body and release over **Left**
+or **Right** to split it. Dropping on the tab strip joins tabs. The original
+Workbench desktop has fixed docking areas.
+
+Double-click any graph box to watch that concept. With Ontology visible, Watch
+opens a table in the pane immediately to its right. Gryth splits the ontology
+pane if necessary. Additional tables share the right pane and revisiting a
+concept reuses its table. The original desktop uses its fixed detail area.

@@ -110,7 +110,7 @@ def run():
             assert launcher.accessibleName() == "Gyldan menu"
             QTimer.singleShot(60, activate)
             QTest.mouseClick(launcher, Qt.LeftButton)
-            assert labels == ["Open Catalog…", "Catalog", "Handles", "New Query",
+            assert labels == ["Open Catalog…", "Catalog", "Handles", "Ontology", "New Query",
                               "Inspector", "Console", "Settings"]
             assert not app.activePopupWidget()
 
@@ -190,6 +190,34 @@ def run():
         wait(lambda: desk.host.backdrop.source is None)
         desk.update_appearance(themed=True, theme="gyldan")
         wait(lambda: wallpaper_visible("dark"))
+        choose("Ontology")
+        wait(lambda: tabs("ontology") and button("Both"))
+        desk.open(ToolLink("gyldan.ontology", {"concept": "Loan"}))
+        wait(lambda: button("borrower ?  →  Borrower"))
+        source = tabs("ontology")[0].id
+        def selected_region(identity):
+            return next(r.id for r in desk.workbench.presentation.regions if r.selected == identity)
+
+        desk.open(ToolLink("gyldan.instances", {"concept": "Loan"}))
+        loan = tabs("instances")[0]
+        right = selected_region(loan.id)
+        assert right != selected_region(source)
+        assert len(desk.workbench.presentation.regions) == 3
+        from pyrolyze_graph.qt6 import Canvas
+        canvas = wait(lambda: next((w for w in main.findChildren(Canvas)
+                                    if w.isVisible() and "Copy" in w.scene.names.values()), None))
+        key = next(k for k, name in canvas.scene.names.items() if name == "Copy")
+        point = QPoint(*map(round, canvas.scene.screen(key)))
+        QTest.mouseDClick(canvas, Qt.LeftButton, pos=point)
+        wait(lambda: len(tabs("instances")) == 2)
+        assert tabs("instances")[1].params["concept"] == "Copy"
+        assert selected_region(tabs("instances")[1].id) == right
+        desk.open(ToolLink("gyldan.instances", {"concept": "Loan"}))
+        assert selected_region(loan.id) == right and selected_region(source) == "main"
+        assert len(tabs("instances")) == 2
+        for table in tabs("instances"):
+            desk.close(table.id)
+        desk.close(source)
         choose("Settings")
         wait(status_visible)
         settings = wait(lambda: next((t for t in desk.sessions.values() if t.tool_id == "gryth.settings"), None))

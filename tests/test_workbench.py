@@ -796,3 +796,67 @@ def test_shutdown_drops_posts_still_queued(bench, monkeypatch):
     monkeypatch.setattr(rt, "_delivering", False)  # what shutdown() sets
     settle(app, 3)
     assert ran == ["before"]
+
+
+def test_ontology(bench):
+    from gyldan_admin.plugin_api import ToolLink
+    app, desktop, _, _ = bench
+    desktop.open_tool(ToolLink("ontology", {"concept": "Loan"}))
+    (tab,) = tabs(desktop, "ontology")
+    def button(text):
+        return next((b for b in tab.widget.findChildren(QPushButton) if b.text() == text), None)
+
+    settle(app)
+    from gyldan_admin.data.ontology import COUNTS, SELECTION
+    from gyldan_admin.runtime import UiCtx
+    from PySide6.QtWidgets import QLabel
+    ctx = UiCtx(tab.context)
+    catalog = tabs(desktop, "catalog")[0]
+    def catalog_button(name):
+        return next(b for b in catalog.widget.findChildren(QPushButton)
+                    if b.text().startswith(name + "   ·"))
+    pump(app, lambda: isinstance(ctx.get(COUNTS)[1].get("Loan"), int), message="loan count")
+    assert catalog_button("Loan").isChecked()
+    catalog_button("Copy").click()
+    pump(app, lambda: ctx.get(SELECTION).name == "Copy")
+    settle(app)
+    assert button("book ?  →  Book")
+    button("Loan  →  copy ?").click()
+    pump(app, lambda: catalog_button("Loan").isChecked())
+    assert any(w.text() == "Loan properties" for w in catalog.widget.findChildren(QLabel))
+    assert button("borrower ?  →  Borrower")
+    from pyrolyze_graph.qt6 import Canvas
+    scene = tab.widget.findChild(Canvas).scene
+    for layout in ("Top down", "Left to right", "Float"):
+        button(layout).click()
+        settle(app)
+        assert scene.orientation == layout
+    assert scene.graph.layout == "force"
+    button("borrower ?  →  Borrower").click()
+    settle(app)
+    assert button("Loan  →  borrower ?")
+    assert catalog_button("Borrower").isChecked()
+    button("‹ Back").click()
+    settle(app)
+    assert button("borrower ?  →  Borrower")
+    button("Watch ▸").click()
+    settle(app)
+    live = next(t for t in tabs(desktop, "instances") if t.record.params.get("concept") == "Loan")
+    pump(app, lambda: rows_of(live).state == "live")
+    assert live.record.area == "detail"
+    assert tab.widget.isVisible()
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QPoint
+    canvas = tab.widget.findChild(Canvas)
+    key = next(k for k, name in scene.names.items() if name == "Borrower")
+    point = QPoint(*map(round, scene.screen(key)))
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=point)
+    settle(app)
+    assert catalog_button("Borrower").isChecked()
+    QTest.mouseDClick(canvas, Qt.LeftButton, pos=point)
+    settle(app)
+    other = next(t for t in tabs(desktop, "instances") if t.record.params.get("concept") == "Borrower")
+    assert other.record.area == live.record.area and tab.widget.isVisible()
+    desktop.close_tab(other.record.id)
+    desktop.close_tab(live.record.id)
+    desktop.close_tab(tab.record.id)

@@ -274,6 +274,13 @@ class Desktop(QMainWindow):
         if beside is not None and origin is None:
             return
         params = dict(link.params)
+        watch_area = None
+        if link.tool_id == "instances" and origin is None:
+            for tab in self._tabs.values():
+                if (tab.record.tool_id == "ontology"
+                        and self._areas[tab.record.area].currentWidget() is tab.widget):
+                    watch_area = "stage" if tab.record.area == "detail" else "detail"
+                    break
         existing = [] if origin else [tab for tab in self._tabs.values() if tab.record.tool_id == link.tool_id]
         chosen: _Tab | None = None
         if tool.reuse == "single" and existing:
@@ -287,9 +294,11 @@ class Desktop(QMainWindow):
                 if tool.retarget is not None:
                     tool.retarget(chosen.taps, params, dict(link.transient))
                 self.set_tab_params(chosen.record.id, params)
+            if watch_area and chosen.record.area != watch_area:
+                self.move_tab(chosen.record.id, watch_area)
             self._focus(chosen)
             return
-        area = tool.role if tool.role in ROLES else "stage"
+        area = watch_area or (tool.role if tool.role in ROLES else "stage")
         if origin is not None:
             area = origin.record.area
         record = TabRecord(uuid.uuid4().hex[:10], link.tool_id, area, params)

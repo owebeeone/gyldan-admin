@@ -91,3 +91,27 @@ class _CatalogActions(QObject):
 
 def install_catalog_actions(row: QWidget) -> None:
     _CatalogActions(row)
+
+
+class _RevealConcept(QObject):
+    """Scroll only when the selected property header enters the layout."""
+
+    def eventFilter(self, header, event):
+        if event.type() in (QEvent.Show, QEvent.Move):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, header, self.reveal)
+        return False
+
+    def reveal(self):
+        header = self.parent()
+        area = header.parentWidget()
+        while area is not None and not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        if area is not None:
+            area.ensureWidgetVisible(header, 0, min(145, area.viewport().height() // 3))
+
+
+def reveal_concept(header: QWidget) -> None:
+    observer = _RevealConcept(header)
+    header.installEventFilter(observer)
+    observer.reveal()
